@@ -2,7 +2,8 @@
  "behind": {
   "7906": "9099f412d228ec80ec27b713df6da61993bf4702",
   "8141": "dc5d5fa688b7fe87b95a907fcc128b4fde2f4d2f",
-  "8151": "8194528a2ee9a4893a398a5871c470ab0ac3b09a"
+  "8151": "8194528a2ee9a4893a398a5871c470ab0ac3b09a",
+  "8250": "247fb3ff622b0f7b652bdfcb8d58d20170b51e89"
  },
  "cells": {
   "besu": {
@@ -10,7 +11,7 @@
    "7906": "fail",
    "8141": "fail",
    "8151": "open",
-   "8250": "pass",
+   "8250": "open",
    "8253": "pass",
    "8272": "pass",
    "8298": "pass"
@@ -20,7 +21,7 @@
    "7906": "pass",
    "8141": "pass",
    "8151": "open",
-   "8250": "pass",
+   "8250": "open",
    "8253": "pass",
    "8272": "pass",
    "8298": "pass"
@@ -30,7 +31,7 @@
    "7906": "pass",
    "8141": "pass",
    "8151": "open",
-   "8250": "pass",
+   "8250": "open",
    "8253": "pass",
    "8272": "pass",
    "8298": "pass"
@@ -40,7 +41,7 @@
    "7906": "pass",
    "8141": "pass",
    "8151": "open",
-   "8250": "pass",
+   "8250": "open",
    "8253": "pass",
    "8272": "pass",
    "8298": "pass"
@@ -48,9 +49,9 @@
   "reth": {
    "4758": "pass",
    "7906": "pass",
-   "8141": "fail",
+   "8141": "pass",
    "8151": "open",
-   "8250": "pass",
+   "8250": "open",
    "8253": "fail",
    "8272": "pass",
    "8298": "fail"
@@ -88,7 +89,6 @@
   "ethereum/EIPs#12394",
   "ethereum/EIPs#12428",
   "ethereum/EIPs#12430",
-  "ethereum/EIPs#12470",
   "ethereum/EIPs#12492",
   "ethereum/EIPs#12494",
   "ethereum/EIPs#12503",
@@ -109,26 +109,32 @@
   "ethereum/EIPs#12668",
   "ethereum/EIPs#12670",
   "ethereum/EIPs#12686",
-  "ethereum/EIPs#12702",
+  "ethereum/EIPs#12708",
+  "ethereum/EIPs#12714",
+  "ethereum/EIPs#12716",
+  "ethereum/EIPs#12719",
+  "ethereum/EIPs#12721",
+  "ethereum/EIPs#12723",
+  "ethereum/EIPs#12736",
   "ethereum/execution-specs#2619",
   "ethereum/execution-specs#3350",
   "ethereum/execution-specs#3351",
-  "ethereum/execution-specs#3535",
   "ethereum/execution-specs#3719",
   "ethereum/execution-specs#3733",
   "ethereum/execution-specs#3856",
   "ethereum/execution-specs#3888",
-  "ethereum/execution-specs#3899",
   "ethereum/execution-specs#3902",
-  "ethereum/execution-specs#3936",
   "ethereum/execution-specs#3957",
   "ethereum/execution-specs#4008",
-  "ethereum/execution-specs#4017",
   "ethereum/execution-specs#4034",
   "ethereum/execution-specs#4046",
-  "ethereum/execution-specs#4047"
+  "ethereum/execution-specs#4047",
+  "ethereum/execution-specs#4056",
+  "ethereum/execution-specs#4082",
+  "ethereum/execution-specs#4087",
+  "ethereum/execution-specs#4092"
  ],
- "snapshot": "2026-11-23T08:36:49Z",
+ "snapshot": "2026-11-30T08:36:41Z",
  "stages": {
   "3298": "Considered",
   "4758": "Considered",
