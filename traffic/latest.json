@@ -1,7 +1,7 @@
 {
  "clones": {
-  "count": 2178,
-  "uniques": 700
+  "count": 2227,
+  "uniques": 726
  },
  "from_site": {
   "count": 0,
@@ -10,27 +10,15 @@
  "paths": [
   {
    "count": 1,
-   "path": "/NethermindEth/eipproof",
-   "title": "Overview",
-   "uniques": 1
-  },
-  {
-   "count": 1,
    "path": "/NethermindEth/eipproof/pulls",
    "title": "/pulls",
    "uniques": 1
   }
  ],
- "referrers": [
-  {
-   "count": 1,
-   "referrer": "github.com",
-   "uniques": 1
-  }
- ],
+ "referrers": [],
  "views": {
-  "count": 2,
-  "uniques": 2
+  "count": 1,
+  "uniques": 1
  },
  "window_days": 14
 }
