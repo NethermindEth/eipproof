@@ -1,7 +1,7 @@
 {
  "clones": {
-  "count": 2430,
-  "uniques": 873
+  "count": 2153,
+  "uniques": 794
  },
  "from_site": {
   "count": 0,
@@ -28,12 +28,6 @@
   },
   {
    "count": 1,
-   "path": "/NethermindEth/eipproof/pulls",
-   "title": "/pulls",
-   "uniques": 1
-  },
-  {
-   "count": 1,
    "path": "/NethermindEth/eipproof/tree/dependabot/uv/pyyaml-6.0.4",
    "title": "/tree/dependabot/uv/pyyaml-6.0.4",
    "uniques": 1
@@ -47,8 +41,8 @@
   }
  ],
  "views": {
-  "count": 5,
-  "uniques": 4
+  "count": 4,
+  "uniques": 3
  },
  "window_days": 14
 }
