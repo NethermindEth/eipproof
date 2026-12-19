@@ -1,7 +1,7 @@
 {
  "clones": {
-  "count": 2064,
-  "uniques": 746
+  "count": 1933,
+  "uniques": 704
  },
  "from_site": {
   "count": 0,
@@ -25,23 +25,11 @@
    "path": "/NethermindEth/eipproof/pull/16",
    "title": "/pull/16",
    "uniques": 1
-  },
-  {
-   "count": 1,
-   "path": "/NethermindEth/eipproof/tree/dependabot/uv/pyyaml-6.0.4",
-   "title": "/tree/dependabot/uv/pyyaml-6.0.4",
-   "uniques": 1
   }
  ],
- "referrers": [
-  {
-   "count": 1,
-   "referrer": "github.com",
-   "uniques": 1
-  }
- ],
+ "referrers": [],
  "views": {
-  "count": 4,
+  "count": 3,
   "uniques": 3
  },
  "window_days": 14
