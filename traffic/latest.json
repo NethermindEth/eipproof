@@ -1,7 +1,7 @@
 {
  "clones": {
-  "count": 1012,
-  "uniques": 434
+  "count": 985,
+  "uniques": 418
  },
  "from_site": {
   "count": 0,
@@ -13,18 +13,12 @@
    "path": "/NethermindEth/eipproof",
    "title": "Overview",
    "uniques": 1
-  },
-  {
-   "count": 1,
-   "path": "/NethermindEth/eipproof/blob/main/pyproject.toml",
-   "title": "/blob/main/pyproject.toml",
-   "uniques": 1
   }
  ],
  "referrers": [],
  "views": {
-  "count": 2,
-  "uniques": 2
+  "count": 1,
+  "uniques": 1
  },
  "window_days": 14
 }
