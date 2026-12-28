@@ -23,12 +23,21 @@ def iso(ts):
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
+def release_line(tag):
+    return next((p for p in config.RELEASE_PREFIXES if tag.startswith(p)), None)
+
+
 def release_key(tag):
-    return tuple(int(x) for x in re.findall(r"\d+", tag.split("@", 1)[1]))
+    line = release_line(tag)
+    rank = config.RELEASE_PREFIXES.index(line) if line else -1
+    return (rank, tuple(int(x) for x in re.findall(r"\d+", tag.split("@", 1)[-1])))
 
 
 def newest_release(tags):
-    return max((t for t in tags if t.startswith(config.RELEASE_PREFIX)), key=release_key)
+    known = [t for t in tags if release_line(t)]
+    if not known:
+        raise ValueError(f"no release tag starts with any of {config.RELEASE_PREFIXES}")
+    return max(known, key=release_key)
 
 
 def parse_pins(spec_py):

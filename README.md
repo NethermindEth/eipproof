@@ -7,7 +7,7 @@ The status of an EIP in a client is a chain of evidence, not a label:
 Each cell of the matrix shows the weakest link of that chain and the reason.
 No status comes from PR titles or from a grep for the EIP number.
 
-Scope today: execution layer, fork `bogota`, simulator `eels/consume-engine`, 8 EIPs x 5 clients.
+Scope today: execution layer, forks `bogota` and `glamsterdam`, simulator `eels/consume-engine`, every EIP with EELS tests in the newest release x 5 clients.
 
 Live site: https://nethermindeth.github.io/eipproof/ (new here? open [Start here](https://nethermindeth.github.io/eipproof/start.html))
 
@@ -16,7 +16,7 @@ GitHub repo traffic, includes maintainers; not site visits. Recorded once a day 
 
 ## How a cell is decided
 
-- **run**: the latest hive run of the client on the newest `tests-bogota-devnet@` release, filtered to the tests of the EIP.
+- **run**: the latest hive run of the client on the newest release of the fork's EELS tag lines (`tests-hegota-devnet@` for Bogotá), filtered to the tests of the EIP.
 - **pin**: the EIP commit that the EELS release was built from, compared with the EIP head on `ethereum/EIPs` master.
 - **delta**: when the pin is behind, each spec change since the pin needs a covering test. A proof in `proofs/` holds a mutant: a patch to EELS that undoes the change. `eipproof prove` fills the EIP's tests with and without the mutant. The cases that flip from pass to fail are the covering tests, and they must pass in the client run. If no case flips, the change stays open.
 - Open spec PRs are shown as an overlay only. They are not spec yet.
@@ -52,16 +52,19 @@ make offline     # rebuild site/ from the latest snapshot, no network
 make check       # HTML balance and internal links of site/
 make serve       # serve site/ without rebuilding
 make venv        # install the pinned dependencies into .venv
-.venv/bin/python -m eipproof.cli why 7906 nethermind   # explain one cell
+.venv/bin/python -m eipproof.cli why 8141 nethermind   # explain one cell
 .venv/bin/python -m eipproof.cli --help                # all commands
 ```
 
-Data sources, all public: `ethereum/EIPs`, `ethereum/execution-specs` release tags, `https://hive.ethpandaops.io/bogota`.
+Data sources, all public: `ethereum/EIPs`, `ethereum/execution-specs` release tags, `https://hive.ethpandaops.io/hegota` and `https://hive.ethpandaops.io/glamsterdam-quick`.
+
+When upstream renames a fork's release line, append the new prefix to that fork's `RELEASE_PREFIXES` in `eipproof/config.py`; keep the old ones, in order from oldest to newest, so old snapshots still render. When the hive group moves, set `HIVE` to the new group. Each build checks its sources and lists what looks wrong in `source_problems` of `api/status.json` and as a warning in the run: a hive group missing from `discovery.json`, no recent run, a new unconfigured `tests-*-devnet@` line with the fork's tests, or a release without test dirs. Network reads of these checks are retried briefly; a check that still cannot run is listed apart in `source_checks_skipped` of `api/status.json` and as its own warning, not as a source problem.
 
 ## CI and deploy
 
 - `ci` runs on every PR and on `main`: tests, an offline build, `make check` and the smoke check on the built site. `main` is protected: changes land through a PR with a green `test` check on an up-to-date branch.
 - `pages` deploys only after `ci` passes on the same commit of `main`, and every hour after `make test`.
+- If the list of open `ethereum/EIPs` PRs, or the files of one of them, cannot be read after retries, the live build goes on: pending spec PRs for the affected EIPs come from the newest earlier snapshot of the fork (the `--data` archive when given, else `snapshots/`) if it was taken at most 7 days ago, or none otherwise, and one `spec-prs` item in `source_problems` gives the date of the reused list or says no pending PRs are shown.
 - If the live build fails, the site is built from the committed snapshot. Every page then shows "data from snapshot <date>", `api/status.json` has `"source": "snapshot"`, and the run has a warning. After 3 failures in a row the run opens or updates the issue "pages: live build falls back to snapshot"; the next live build closes it.
 - After each deploy, `python -m eipproof.smoke <url> <sha>` checks the live pages and JSON, and fails the run if they are wrong.
 - Run `pages` by hand with `force_fallback` to test the snapshot path.

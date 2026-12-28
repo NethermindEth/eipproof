@@ -39,6 +39,11 @@ def check_doc(doc, where):
     return errs
 
 
+def probe_eip(get):
+    rows = json.loads(get("api/eips.json")).get("eips") or []
+    return next((r["eip"] for r in rows if r.get("test_dir")), None)
+
+
 def check(get, commit=""):
     errs = []
     try:
@@ -47,7 +52,13 @@ def check(get, commit=""):
         return [f"api/status.json: {e}"]
     if commit and status.get("commit") != commit:
         return [f"api/status.json: commit {status.get('commit')!r}, want {commit!r}"]
-    for p in PAGES + [f"eip-{config.PROBE_EIP}.html"]:
+    try:
+        eip = probe_eip(get)
+    except Exception as e:
+        return [f"api/eips.json: {e}"]
+    if eip is None:
+        return ["api/eips.json: no EIP with a test dir"]
+    for p in PAGES + [f"eip-{eip}.html"]:
         try:
             body = get(p)
         except Exception as e:
@@ -77,7 +88,6 @@ def check(get, commit=""):
             errs.append("api/changes.json: no changes")
     except Exception as e:
         errs.append(f"api/changes.json: {e}")
-    eip = config.PROBE_EIP
     try:
         doc = json.loads(get("api/releases.json"))
         if not any(r.get("tag") == status.get("newest_release") for r in doc.get("releases") or []):

@@ -1,34 +1,74 @@
 import json
 import os
+import re
 import subprocess
+import time
 import urllib.request
 
 from . import config
 
 CACHE = os.environ.get("EIPPROOF_CACHE", os.path.join(os.path.dirname(os.path.dirname(__file__)), "cache"))
 UA = {"User-Agent": f"{config.NAME}/0.1"}
+TOKEN_PATTERN = re.compile(r"\b(gh[pousr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)")
+TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN")
+
+
+def retried(call, tries, backoff):
+    for attempt in range(tries):
+        try:
+            return call()
+        except Exception:
+            if attempt + 1 == tries:
+                raise
+            time.sleep(backoff * (attempt + 1))
+
+
+def without_secrets(text):
+    for name in TOKEN_VARIABLES:
+        if os.environ.get(name):
+            text = text.replace(os.environ[name], "***")
+    return TOKEN_PATTERN.sub("***", text)
+
+
+def failure_text(error):
+    stderr = getattr(error, "stderr", None)
+    detail = f"{type(error).__name__}: {stderr.strip() if isinstance(stderr, str) and stderr.strip() else error}"
+    return without_secrets(detail)
 
 
 def git(repo, *args):
     return subprocess.run(["git", f"--git-dir={repo}", *args], check=True, capture_output=True, text=True).stdout
 
 
-def ensure_repo(name, slug, refspec):
+def ensure_repo(name, slug, *refspecs):
     path = os.path.join(CACHE, name)
     if not os.path.isdir(path):
         subprocess.run(["git", "init", "--quiet", "--bare", path], check=True)
         git(path, "config", "remote.origin.url", f"{config.GITHUB}/{slug}.git")
         git(path, "config", "remote.origin.promisor", "true")
         git(path, "config", "remote.origin.partialclonefilter", "blob:none")
-    git(path, "fetch", "--quiet", "--force", "--filter=blob:none", f"{config.GITHUB}/{slug}.git", refspec)
+    git(path, "fetch", "--quiet", "--force", "--filter=blob:none", f"{config.GITHUB}/{slug}.git", *refspecs)
     return path
 
 
-def http_get(url, byte_range=None):
+def release_tags(repo):
+    return git(repo, "tag", "--list", *(f"{p}*" for p in config.RELEASE_PREFIXES)).split()
+
+
+def tag_refspecs(prefixes):
+    return [f"+refs/tags/{p}*:refs/tags/{p}*" for p in prefixes]
+
+
+def remote_tags(slug):
+    out = subprocess.run(["git", "ls-remote", "--tags", "--refs", f"{config.GITHUB}/{slug}.git"], check=True, capture_output=True, text=True).stdout
+    return [line.split("refs/tags/", 1)[1] for line in out.splitlines() if "refs/tags/" in line]
+
+
+def http_get(url, byte_range=None, timeout=600):
     headers = dict(UA)
     if byte_range:
         headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=600) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as r:
         return r.read()
 
 
