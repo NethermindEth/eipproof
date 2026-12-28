@@ -127,6 +127,7 @@ def state(api):
     eips = api["eips"]
     pending = {f'{p["repo"]}#{p["number"]}' for p in api["changes"]["pending"]}
     return {
+        "source": "live",
         "snapshot": eips["snapshot"],
         "newest_release": eips["newest_release"],
         "stages": {e["eip"]: (e["stage"] or ["?"])[0] for e in eips["eips"]},
@@ -208,11 +209,18 @@ def since_head(prev, now):
     return f'*Since {utc(prev["snapshot"], "%Y-%m-%d")}*'
 
 
+def release_line(release):
+    return release.rpartition("@")[0]
+
+
 def week_lines(prev, now, with_tests=True):
     if prev is None:
         return ["_Week-over-week starts with the next digest._"]
     lines = []
-    if with_tests and prev["newest_release"] != now["newest_release"]:
+    if with_tests and release_line(prev["newest_release"]) != release_line(now["newest_release"]):
+        lines.append(f'test release line changed: {escape(prev["newest_release"])} → {escape(now["newest_release"])}')
+        with_tests = False
+    elif with_tests and prev["newest_release"] != now["newest_release"]:
         lines.append(f'newest tests {release_short(prev["newest_release"])} → {release_short(now["newest_release"])}')
     for eip in sorted(set(prev["stages"]) | set(now["stages"]), key=eip_key):
         a, b = prev["stages"].get(eip), now["stages"].get(eip)
@@ -298,6 +306,8 @@ def read_state(path):
         with open(path) as f:
             prev = json.load(f)
         if not all(isinstance(prev.get(key), kind) for key, kind in STATE_KEYS.items()):
+            return None
+        if prev.get("source") != "live":
             return None
         parse_time(prev["snapshot"])
         return prev

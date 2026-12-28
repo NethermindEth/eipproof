@@ -292,3 +292,54 @@ def test_corrupt_prev_is_no_prev(tmp_path, capsys, monkeypatch, content):
     assert digest.read_state(str(prev)) is None
     cli.main(["digest", "--api", str(live_api(tmp_path)), "--prev", str(prev)])
     assert capsys.readouterr().out == open(os.path.join(FIXTURES, "digest.golden.txt")).read()
+
+
+def test_state_says_it_is_live():
+    assert digest.state(digest.load(API))["source"] == "live"
+
+
+def test_new_release_line_names_both_tags_and_skips_test_comparison():
+    api = digest.load(API)
+    prev = week_before(digest.state(api))
+    prev["newest_release"] = "tests-hegota-devnet@v1.0.0"
+    text = digest.render(api, prev)
+    assert "test release line changed: tests-hegota-devnet@v1.0.0 → tests-bogota-devnet@v2.0.0" in text
+    assert "newest tests" not in text
+    week = text.split("*Since last week*", 1)[1]
+    for c in config.CLIENTS:
+        assert f"{config.CLIENT_LABEL[c]} EIP-" not in week
+    assert "spec moved past tests" not in week and "tests caught up with spec" not in week
+    assert "EIP-9999 dropped (was Considered)" in week
+    assert "EIP-8141 Considered →" in week
+    assert "open spec PRs" in week
+
+
+def test_same_release_line_still_compares_tests():
+    api = digest.load(API)
+    text = digest.render(api, week_before(digest.state(api)))
+    assert "newest tests v1.1.1 → v2.0.0" in text
+    assert "release line changed" not in text
+    assert "spec moved past tests" in text
+
+
+@pytest.mark.parametrize("source", [None, "snapshot"])
+def test_prev_state_not_from_live_data_is_no_prev(tmp_path, capsys, monkeypatch, source):
+    monkeypatch.setattr(digest, "clock", lambda: NOW)
+    old = week_before(digest.state(digest.load(API)))
+    if source is None:
+        del old["source"]
+    else:
+        old["source"] = source
+    prev = tmp_path / "prev.json"
+    prev.write_text(json.dumps(old))
+    assert digest.read_state(str(prev)) is None
+    cli.main(["digest", "--api", str(live_api(tmp_path)), "--prev", str(prev)])
+    out = capsys.readouterr().out
+    assert out == open(os.path.join(FIXTURES, "digest.golden.txt")).read()
+    assert "Since" not in out and "added as" not in out and "dropped" not in out
+
+
+def test_live_prev_state_is_read(tmp_path):
+    prev = tmp_path / "prev.json"
+    prev.write_text(json.dumps(week_before(digest.state(digest.load(API)))))
+    assert digest.read_state(str(prev))["source"] == "live"
