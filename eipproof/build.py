@@ -160,6 +160,11 @@ def collect_specs(eips_repo, eels_repo, tag, log, snap_dir, data_dir=None, now=N
     def pending(eip):
         if open_prs is None:
             return earlier_pending(eip)
+        if unread_prs:
+            if not any(handoff.title_mentions(pr["title"], eip) for pr in open_prs):
+                return []
+            unread_prs.append(unread_prs[0])
+            return earlier_pending(eip)
         try:
             return pending_prs(eip, open_prs)
         except Exception as e:
