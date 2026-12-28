@@ -1,14 +1,21 @@
+import http.client
 import json
 import os
-import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import config
 from .chain import release_short
 from .render import COUNT_ORDER, COUNT_WORD
 
 MAX_CELL_CHANGES = 8
+MAX_AGE = timedelta(hours=24)
+MAX_AHEAD = timedelta(hours=1)
+LAST_WEEK = (timedelta(days=5), timedelta(days=9))
+PAGES_RUNS = f"https://github.com/{config.SELF_REPO}/actions/workflows/pages.yml"
+REQUIRED = {"eips": ("fork", "snapshot", "newest_release", "eips"), "changes": ("pending",),
+            "status": ("source", "snapshot"), "client": ("cells",)}
+STATE_KEYS = {"snapshot": str, "newest_release": str, "stages": dict, "cells": dict, "behind": dict, "pending": list}
 
 
 def fetch(src, rel):
@@ -20,13 +27,80 @@ def fetch(src, rel):
 
 
 def load(src):
-    api = {"eips": fetch(src, "eips.json"), "changes": fetch(src, "changes.json"),
-           "clients": {c: fetch(src, f"client/{c}.json") for c in config.CLIENTS}}
-    try:
-        api["status"] = fetch(src, "status.json")
-    except (FileNotFoundError, urllib.error.URLError):
-        api["status"] = None
+    errors = []
+
+    def read(rel):
+        try:
+            return fetch(src, rel)
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            errors.append(f"{rel} could not be read ({type(e).__name__}: {e})")
+            return None
+
+    api = {"eips": read("eips.json"), "changes": read("changes.json"),
+           "clients": {c: read(f"client/{c}.json") for c in config.CLIENTS}, "status": read("status.json")}
+    api["errors"] = errors
     return api
+
+
+def parse_time(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(timezone.utc)
+
+
+def age_text(delta):
+    hours = int(abs(delta).total_seconds() // 3600)
+    return plural(hours // 24, "day") if hours >= 48 else plural(hours, "hour")
+
+
+def missing_key(api):
+    docs = [("eips.json", api["eips"], REQUIRED["eips"]), ("changes.json", api["changes"], REQUIRED["changes"]),
+            ("status.json", api["status"], REQUIRED["status"])]
+    docs += [(f"client/{c}.json", api["clients"][c], REQUIRED["client"]) for c in config.CLIENTS]
+    for rel, doc, keys in docs:
+        if not isinstance(doc, dict):
+            return f"{rel} is not a JSON object"
+        for key in keys:
+            if key not in doc:
+                return f"{rel} lacks {key}"
+    try:
+        state(api)
+        source_problems(api)
+        parse_time(api["eips"]["snapshot"])
+        parse_time(api["status"]["snapshot"])
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
+        return f"API data is malformed ({type(e).__name__}: {e})"
+    return None
+
+
+def source_problems(api):
+    problems = api["status"].get("source_problems") or []
+    return [{"source": str(p["source"]), "problem": str(p["problem"]), "url": str(p["url"])} for p in problems]
+
+
+def unavailable_reason(api, now):
+    if api.get("errors"):
+        return api["errors"][0]
+    problem = missing_key(api)
+    if problem:
+        return problem
+    status, eips = api["status"], api["eips"]
+    snapshot = parse_time(eips["snapshot"])
+    if status["source"] != "live":
+        return f'site shows the {utc(status["snapshot"])} snapshot, live data failed; data is {age_text(now - parse_time(status["snapshot"]))} old'
+    if parse_time(status["snapshot"]) != snapshot:
+        return f'status.json snapshot {utc(status["snapshot"])} differs from eips.json snapshot {utc(eips["snapshot"])}'
+    if now - snapshot > MAX_AGE:
+        return f'data is from {utc(eips["snapshot"])}, {age_text(now - snapshot)} old'
+    if snapshot - now > MAX_AHEAD:
+        return f'data is dated {utc(eips["snapshot"])}, {age_text(snapshot - now)} in the future'
+    if not eips["newest_release"]:
+        return "eips.json names no newest test release"
+    return None
+
+
+def mode(api, now):
+    if unavailable_reason(api, now):
+        return "unavailable"
+    return "partial" if source_problems(api) else "normal"
 
 
 def escape(text):
@@ -38,7 +112,7 @@ def link(url, text):
 
 
 def utc(stamp, fmt="%Y-%m-%d %H:%M UTC"):
-    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(timezone.utc).strftime(fmt)
+    return parse_time(stamp).strftime(fmt)
 
 
 def plural(n, word):
@@ -63,13 +137,13 @@ def state(api):
     }
 
 
-def stage_line(stages, tested):
+def stage_line(stages, tested=None):
     counts = {}
     for s in stages.values():
         counts[s] = counts.get(s, 0) + 1
     order = [s for s in config.TRACKED_STAGES if s in counts] + sorted(s for s in counts if s not in config.TRACKED_STAGES)
     parts = ", ".join(f"{counts[s]} {s}" for s in order)
-    return f"*EIPs*: {len(stages)} tracked: {parts}; {tested} with tests"
+    return f"*EIPs*: {len(stages)} tracked: {parts}" + ("" if tested is None else f"; {tested} with tests")
 
 
 def client_lines(api, pages):
@@ -127,11 +201,18 @@ def pending_line(pending):
     return f"*Open spec PRs*: {len(pending)}" + (f" ({parts})" if parts else "") + f" · {link(config.SITE_ROOT + '/changes.html', 'list')}"
 
 
-def week_lines(prev, now):
+def since_head(prev, now):
+    gap = parse_time(now["snapshot"]) - parse_time(prev["snapshot"])
+    if LAST_WEEK[0] <= gap <= LAST_WEEK[1]:
+        return f'*Since last week* ({utc(prev["snapshot"], "%Y-%m-%d")})'
+    return f'*Since {utc(prev["snapshot"], "%Y-%m-%d")}*'
+
+
+def week_lines(prev, now, with_tests=True):
     if prev is None:
         return ["_Week-over-week starts with the next digest._"]
     lines = []
-    if prev["newest_release"] != now["newest_release"]:
+    if with_tests and prev["newest_release"] != now["newest_release"]:
         lines.append(f'newest tests {release_short(prev["newest_release"])} → {release_short(now["newest_release"])}')
     for eip in sorted(set(prev["stages"]) | set(now["stages"]), key=eip_key):
         a, b = prev["stages"].get(eip), now["stages"].get(eip)
@@ -142,7 +223,7 @@ def week_lines(prev, now):
         elif a != b:
             lines.append(f"EIP-{eip} {a} → {b}")
     changed = []
-    for c in config.CLIENTS:
+    for c in config.CLIENTS if with_tests else ():
         old, new = prev["cells"].get(c, {}), now["cells"].get(c, {})
         for eip in sorted(set(old) & set(new), key=eip_key):
             if old[eip] != new[eip]:
@@ -150,7 +231,7 @@ def week_lines(prev, now):
     lines += changed[:MAX_CELL_CHANGES]
     if len(changed) > MAX_CELL_CHANGES:
         lines.append(f"and {len(changed) - MAX_CELL_CHANGES} more cell changes")
-    for eip in sorted(set(prev["behind"]) | set(now["behind"]), key=eip_key):
+    for eip in sorted(set(prev["behind"]) | set(now["behind"]), key=eip_key) if with_tests else ():
         a, b = prev["behind"].get(eip), now["behind"].get(eip)
         if b and a != b:
             lines.append(f"EIP-{eip} spec moved past tests")
@@ -159,23 +240,49 @@ def week_lines(prev, now):
     old_p, new_p = set(prev["pending"]), set(now["pending"])
     if old_p != new_p:
         lines.append(f"open spec PRs {len(old_p)} → {len(new_p)} (+{len(new_p - old_p)} opened, −{len(old_p - new_p)} merged or closed)")
-    head = f'*Since last week* ({utc(prev["snapshot"], "%Y-%m-%d")})'
+    head = since_head(prev, now)
     if not lines:
         return [f"{head}: no changes"]
     return [f"{head}:"] + [f"• {line}" for line in lines]
 
 
+def title_text(api):
+    eips = api["eips"] if isinstance(api.get("eips"), dict) else {}
+    meta = eips.get("meta") if isinstance(eips.get("meta"), dict) else {}
+    name = meta.get("name") or config.META_NAME
+    return f'*{escape(str(name))} weekly* · {link(config.SITE_ROOT + "/", "eipproof")}'
+
+
+def unavailable_text(api, now):
+    return "\n".join([f"{title_text(api)} · no current data",
+                      f":warning: {escape(unavailable_reason(api, now))}",
+                      f'{link(config.SITE_ROOT + "/", "site")} · {link(PAGES_RUNS, "pages workflow runs")}']) + "\n"
+
+
+def partial_text(api, prev):
+    now = state(api)
+    lines = [f'{title_text(api)} · snapshot {utc(api["eips"]["snapshot"])}',
+             ":warning: test results left out, a source failed:"]
+    lines += [f'• {link(p["url"], p["source"])}: {escape(p["problem"])}' for p in source_problems(api)]
+    lines.append(stage_line(now["stages"]))
+    lines.append(pending_line(now["pending"]))
+    lines += week_lines(prev, now, with_tests=False)
+    return "\n".join(lines) + "\n"
+
+
+def partial_state(api, prev):
+    if prev is None:
+        return None
+    now = state(api)
+    return {**now, "cells": prev["cells"], "newest_release": prev["newest_release"], "behind": prev["behind"]}
+
+
 def render(api, prev=None):
     now = state(api)
     eips = api["eips"]
-    meta = eips.get("meta") or {}
     pages = {e["eip"]: e["page"] for e in eips["eips"]}
     tested = len({cell["eip"] for c in config.CLIENTS for cell in api["clients"][c]["cells"]})
-    title = f'*{escape(meta.get("name", eips["fork"]))} weekly* · {link(config.SITE_ROOT + "/", "eipproof")}'
-    lines = [f'{title} · snapshot {utc(eips["snapshot"])} · tests {release_short(eips["newest_release"])}']
-    status = api.get("status")
-    if status and status.get("source") == "snapshot":
-        lines.append(f':warning: site shows the {utc(status["snapshot"])} snapshot, live data failed')
+    lines = [f'{title_text(api)} · snapshot {utc(eips["snapshot"])} · tests {release_short(eips["newest_release"])}']
     lines.append(stage_line(now["stages"], tested))
     lines.append(f'*Clients vs {release_short(eips["newest_release"])}*:')
     lines += client_lines(api, pages)
@@ -186,14 +293,39 @@ def render(api, prev=None):
     return "\n".join(lines) + "\n"
 
 
-def main(args):
-    prev = None
-    if args.prev and os.path.exists(args.prev):
-        with open(args.prev) as f:
+def read_state(path):
+    try:
+        with open(path) as f:
             prev = json.load(f)
-    api = load(args.api)
-    print(render(api, prev), end="")
-    if args.state_out:
+        if not all(isinstance(prev.get(key), kind) for key, kind in STATE_KEYS.items()):
+            return None
+        parse_time(prev["snapshot"])
+        return prev
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def digest(api, prev, now):
+    kind = mode(api, now)
+    if kind == "normal":
+        return kind, render(api, prev), state(api)
+    if kind == "partial":
+        return kind, partial_text(api, prev), partial_state(api, prev)
+    return kind, unavailable_text(api, now), None
+
+
+def clock():
+    return datetime.now(timezone.utc)
+
+
+def main(args):
+    prev = read_state(args.prev) if args.prev else None
+    kind, text, new_state = digest(load(args.api), prev, clock())
+    print(text, end="")
+    if args.mode_out:
+        with open(args.mode_out, "w") as f:
+            f.write(kind + "\n")
+    if args.state_out and new_state is not None:
         with open(args.state_out, "w") as f:
-            json.dump(state(api), f, indent=1, sort_keys=True)
+            json.dump(new_state, f, indent=1, sort_keys=True)
             f.write("\n")
