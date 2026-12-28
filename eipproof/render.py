@@ -155,10 +155,11 @@ def added_lines(diff):
 
 
 def tokens_marked(text, tokens):
-    out = E(text)
-    for t in tokens:
-        out = out.replace(E(t), f"<mark>{E(t)}</mark>")
-    return out
+    tokens = sorted({t for t in tokens if t}, key=len, reverse=True)
+    if not tokens:
+        return E(text)
+    parts = re.split("(" + "|".join(map(re.escape, tokens)) + ")", text)
+    return "".join(f"<mark>{E(p)}</mark>" if i % 2 else E(p) for i, p in enumerate(parts))
 
 
 def spec_html(cell, eip_info, snap):
