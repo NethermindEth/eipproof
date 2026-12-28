@@ -343,3 +343,75 @@ def test_live_prev_state_is_read(tmp_path):
     prev = tmp_path / "prev.json"
     prev.write_text(json.dumps(week_before(digest.state(digest.load(API)))))
     assert digest.read_state(str(prev))["source"] == "live"
+
+
+SPEC_PRS_URL = "https://github.com/ethereum/EIPs/pulls"
+SPEC_PRS = {"source": "spec-prs", "problem": "pull request list returned HTTP 502", "url": SPEC_PRS_URL}
+UNREADABLE_PRS_LINE = f"*Open spec PRs*: <{SPEC_PRS_URL}|the open spec PR list could not be read>"
+
+
+def spec_prs_api(tmp_path, problems=(SPEC_PRS,)):
+    return digest.load(str(live_api(tmp_path, {**LIVE, "source_problems": list(problems)})))
+
+
+def test_spec_prs_only_shows_full_text_with_unreadable_pr_line(tmp_path):
+    api = spec_prs_api(tmp_path)
+    prev = week_before(digest.state(api))
+    kind, text, new_state = digest.digest(api, prev, NOW)
+    assert kind == "partial"
+    expected = open(os.path.join(FIXTURES, "digest-week.golden.txt")).read().splitlines()
+    expected = [UNREADABLE_PRS_LINE if line.startswith("*Open spec PRs*") else line
+                for line in expected if not line.startswith("• open spec PRs")]
+    assert text.splitlines() == expected
+    assert new_state == {**digest.state(api), "pending": prev["pending"]}
+
+
+def test_spec_prs_only_without_prev_shows_full_text_and_saves_no_state(tmp_path):
+    kind, text, new_state = digest.digest(spec_prs_api(tmp_path), None, NOW)
+    assert kind == "partial"
+    expected = [UNREADABLE_PRS_LINE if line.startswith("*Open spec PRs*") else line
+                for line in open(os.path.join(FIXTURES, "digest.golden.txt")).read().splitlines()]
+    assert text.splitlines() == expected
+    assert new_state is None
+
+
+def test_cli_spec_prs_only_writes_partial_mode_and_state(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(digest, "clock", lambda: NOW)
+    api = live_api(tmp_path, {**LIVE, "source_problems": [SPEC_PRS]})
+    prev_state = week_before(digest.state(digest.load(API)))
+    prev, out, mode = tmp_path / "prev.json", tmp_path / "state.json", tmp_path / "mode.txt"
+    prev.write_text(json.dumps(prev_state))
+    cli.main(["digest", "--api", str(api), "--prev", str(prev), "--state-out", str(out), "--mode-out", str(mode)])
+    assert "*Clients vs" in capsys.readouterr().out
+    assert mode.read_text() == "partial\n"
+    assert json.loads(out.read_text()) == {**digest.state(digest.load(API)), "pending": prev_state["pending"]}
+
+
+def test_spec_prs_with_other_source_hides_tests_and_pr_count(tmp_path):
+    api = spec_prs_api(tmp_path, PROBLEMS + [SPEC_PRS])
+    prev = week_before(digest.state(api))
+    kind, text, new_state = digest.digest(api, prev, NOW)
+    assert kind == "partial"
+    no_test_results(text)
+    assert f"• <{SPEC_PRS_URL}|spec-prs>: pull request list returned HTTP 502" in text
+    assert UNREADABLE_PRS_LINE in text.splitlines()
+    assert "*Open spec PRs*: 21" not in text and "open spec PRs 22 → 21" not in text
+    assert "• EIP-8141 Considered → Scheduled" in text
+    assert new_state == {**digest.state(api), "cells": prev["cells"], "newest_release": prev["newest_release"],
+                         "behind": prev["behind"], "pending": prev["pending"]}
+
+
+def test_spec_prs_with_other_source_without_prev_saves_no_state(tmp_path):
+    kind, text, new_state = digest.digest(spec_prs_api(tmp_path, PROBLEMS + [SPEC_PRS]), None, NOW)
+    assert kind == "partial" and new_state is None
+    no_test_results(text)
+    assert UNREADABLE_PRS_LINE in text.splitlines()
+
+
+def test_no_problems_matches_golden_through_digest(tmp_path):
+    api = digest.load(str(live_api(tmp_path)))
+    prev = week_before(digest.state(api))
+    kind, text, new_state = digest.digest(api, prev, NOW)
+    assert kind == "normal"
+    assert text == open(os.path.join(FIXTURES, "digest-week.golden.txt")).read()
+    assert new_state == digest.state(api)
