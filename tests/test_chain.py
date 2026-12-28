@@ -1,3 +1,5 @@
+import pytest
+
 from eipproof import build, chain, index
 
 NEWEST = "tests-bogota-devnet@v2.0.0"
@@ -128,6 +130,31 @@ def test_case_id_strips_client_suffix():
 
 def test_newest_release_is_numeric():
     assert index.newest_release(["tests-bogota-devnet@v1.10.0", "tests-bogota-devnet@v2.0.0", "tests-bogota-devnet@v1.9.9"]) == NEWEST
+
+
+def test_a_newer_release_line_outranks_any_version_of_the_older_line():
+    tags = ["tests-bogota-devnet@v2.0.0", "tests-hegota-devnet@v0.0.0", "tests-bogota-devnet@v1.1.1", "tests-hegota-devnet@v0.1.0"]
+    assert sorted(tags, key=index.release_key) == ["tests-bogota-devnet@v1.1.1", "tests-bogota-devnet@v2.0.0",
+                                                   "tests-hegota-devnet@v0.0.0", "tests-hegota-devnet@v0.1.0"]
+    assert index.newest_release(tags + ["tests-hegota-devnet@v1.0.0"]) == "tests-hegota-devnet@v1.0.0"
+
+
+def test_a_tag_of_an_unknown_line_sorts_below_known_lines_and_is_never_newest():
+    tags = ["tests-heze-devnet@v9.0.0", "tests-bogota-devnet@v1.1.1", "odd"]
+    assert sorted(tags, key=index.release_key)[-1] == "tests-bogota-devnet@v1.1.1"
+    assert index.release_key("tests-heze-devnet@v9.0.0") < index.release_key("tests-bogota-devnet@v0.0.0")
+    assert index.newest_release(tags) == "tests-bogota-devnet@v1.1.1"
+
+
+def test_newest_release_without_a_matching_tag_names_the_prefixes():
+    with pytest.raises(ValueError, match="tests-bogota-devnet@.*tests-hegota-devnet@"):
+        index.newest_release(["tests-heze-devnet@v4.0.0", "tests@v21.0.3"])
+
+
+def test_pin_at_compares_releases_across_lines():
+    history = [{"release": "tests-bogota-devnet@v2.0.0", "blob": "old"}, {"release": "tests-hegota-devnet@v0.0.0", "blob": "new"}]
+    assert index.pin_at(history, "tests-bogota-devnet@v2.0.0") == "old"
+    assert index.pin_at(history, "tests-hegota-devnet@v1.0.0") == "new"
 
 
 def test_infra_broken_runs_are_skipped():

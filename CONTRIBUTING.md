@@ -43,7 +43,7 @@ Rows come from the meta EIP (`META_EIP`): every EIP in `TRACKED_STAGES` (SFI, CF
 
 ## Add a fork
 
-1. Add an entry to `FORKS` in `eipproof/config.py`: `FORK`, `FORK_LABEL`, `FILL_FORK`, `SUBDIR`, `RELEASE_PREFIX`, `TEST_ROOT`, `HIVE`, `META_EIP`, `META_NAME`, `PROBE_EIP` and `ROW_ORDER` (empty to follow the meta EIP).
+1. Add an entry to `FORKS` in `eipproof/config.py`: `FORK`, `FORK_LABEL`, `FILL_FORK`, `SUBDIR`, `RELEASE_PREFIXES` (oldest line first), `TEST_ROOT`, `HIVE`, `META_EIP`, `META_NAME` and `ROW_ORDER` (empty to follow the meta EIP).
 2. Run `make build`. It writes `snapshots/<SUBDIR>/` and `site/<SUBDIR>/`, and the fork selector in the nav links the new fork.
 3. Commit the new snapshot and add a test for the fork in `tests/test_site.py`.
 4. Run `make golden` and `make test`.

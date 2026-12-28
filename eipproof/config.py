@@ -44,14 +44,14 @@ PERMALINKS = 48
 FORKS = {
     "bogota": {
         "FORK": "bogota", "FORK_LABEL": "Bogotá", "FILL_FORK": "Bogota", "SUBDIR": "",
-        "RELEASE_PREFIX": "tests-bogota-devnet@", "TEST_ROOT": "tests/bogota", "HIVE": "https://hive.ethpandaops.io/bogota",
-        "META_EIP": "8081", "META_NAME": "Hegotá", "PROBE_EIP": "7906",
-        "ROW_ORDER": ["8141", "7906", "8250", "8151", "8272", "8298", "4758", "8253"],
+        "RELEASE_PREFIXES": ["tests-bogota-devnet@", "tests-hegota-devnet@"], "TEST_ROOT": "tests/bogota", "HIVE": "https://hive.ethpandaops.io/hegota",
+        "META_EIP": "8081", "META_NAME": "Hegotá",
+        "ROW_ORDER": ["8141", "7906", "8250", "8151", "8272", "8298", "4758", "8253", "7851", "8483", "8565"],
     },
     "glamsterdam": {
         "FORK": "glamsterdam", "FORK_LABEL": "Glamsterdam", "FILL_FORK": "Amsterdam", "SUBDIR": "glamsterdam",
-        "RELEASE_PREFIX": "tests@", "TEST_ROOT": "tests/amsterdam", "HIVE": "https://hive.ethpandaops.io/glamsterdam",
-        "META_EIP": "7773", "META_NAME": "Glamsterdam", "PROBE_EIP": "7928",
+        "RELEASE_PREFIXES": ["tests@"], "TEST_ROOT": "tests/amsterdam", "HIVE": "https://hive.ethpandaops.io/glamsterdam-quick",
+        "META_EIP": "7773", "META_NAME": "Glamsterdam",
         "ROW_ORDER": [],
     },
 }
