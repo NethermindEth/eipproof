@@ -698,3 +698,25 @@ def test_matrix_row_titles_clamp_to_two_lines_on_phones(live_site):
     text = (live_site / "index.html").read_text()
     assert "th.row .tt{display:block}" not in text
     assert '<span class="st">Scheduled</span><span class="es">Draft</span>' in text
+
+
+@pytest.mark.parametrize("text,tokens", [
+    ("a mark here", ["a", "mark"]),
+    ("x rk park", ["x", "rk"]),
+    ("if a < b && c > d", ["<", "&&", "c"]),
+    ("max_blobs_per_block = MAX_BLOBS", ["max", "max_blobs", "max_blobs_per_block", "BLOBS"]),
+    ("plain", []),
+    ("plain", ["", "zz"]),
+])
+def test_tokens_marked_matches_raw_text_once(text, tokens):
+    out = render.tokens_marked(text, tokens)
+    assert out.replace("<mark>", "").replace("</mark>", "") == html.escape(text)
+    tags = re.findall(r"</?mark>", out)
+    assert tags == ["<mark>", "</mark>"] * (len(tags) // 2)
+    assert "<" not in re.sub(r"</?mark>", "", out)
+
+
+def test_tokens_marked_prefers_the_longest_overlapping_token():
+    out = render.tokens_marked("max_blobs_per_block", ["max", "max_blobs_per_block", "blobs"])
+    assert out == "<mark>max_blobs_per_block</mark>"
+    assert render.tokens_marked("a<b", ["<"]) == "a<mark>&lt;</mark>b"
