@@ -40,8 +40,9 @@ jobs:
             git show "FETCH_HEAD:$STATE_PATH" > "$RUNNER_TEMP/prev.json" 2>/dev/null || rm -f "$RUNNER_TEMP/prev.json"
           fi
           .venv/bin/python -m eipproof.cli digest --api "$API_URL" --prev "$RUNNER_TEMP/prev.json" \
-            --state-out "$RUNNER_TEMP/state.json" > "$RUNNER_TEMP/digest.txt"
+            --state-out "$RUNNER_TEMP/state.json" --mode-out "$RUNNER_TEMP/mode.txt" > "$RUNNER_TEMP/digest.txt"
           { echo '```'; cat "$RUNNER_TEMP/digest.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "digest mode: $(cat "$RUNNER_TEMP/mode.txt")" >> "$GITHUB_STEP_SUMMARY"
       - id: post
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
@@ -59,6 +60,10 @@ jobs:
           echo "posted to Slack" >> "$GITHUB_STEP_SUMMARY"
       - if: steps.post.outputs.posted == 'true'
         run: |
+          if [ ! -f "$RUNNER_TEMP/state.json" ]; then
+            echo "state not saved, the digest wrote no state" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           for i in 1 2 3; do
             if git fetch -q --depth=1 origin "refs/heads/$DATA_BRANCH"; then
               git checkout -q -B "$DATA_BRANCH" FETCH_HEAD
@@ -75,3 +80,10 @@ jobs:
             if [ "$i" = 3 ]; then exit 1; fi
           done
           echo "state saved to $DATA_BRANCH:$STATE_PATH" >> "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !inputs.dry_run }}
+        run: |
+          mode=$(cat "$RUNNER_TEMP/mode.txt")
+          if [ "$mode" != normal ]; then
+            echo "::error title=digest mode::digest mode is $mode, not normal; see the digest in the job summary"
+            exit 1
+          fi
