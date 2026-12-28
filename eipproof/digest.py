@@ -1,3 +1,4 @@
+import html
 import http.client
 import json
 import os
@@ -10,9 +11,13 @@ from . import config
 from .chain import release_short
 
 FORMAT = 2
-MAX_CHARS = 3000
+MAX_VISIBLE = 1800
+MAX_RAW = 3900
 MAX_GROUPS = 3
 MAX_SPEC_COMMITS = 6
+FEW_SPEC_COMMITS = 3
+DROPS = ("failure groups after the first", f"spec commits after {FEW_SPEC_COMMITS}", "per-EIP tests behind spec", "stage commit links")
+LINK = re.compile(r"<[^|>]+\|([^>]+)>")
 MAX_AGE = timedelta(hours=24)
 MAX_AHEAD = timedelta(hours=1)
 PAGES_RUNS = f"https://github.com/{config.SELF_REPO}/actions/workflows/pages.yml"
@@ -257,73 +262,70 @@ def primary_run(api, client, newest):
     return (grouped or runs or [None])[0]
 
 
-def count_text(run):
-    return f'{run["fails"]}/{run["ntests"]} failed'
+def run_link(run):
+    return run["url"].split("&suitename=", 1)[0]
 
 
-def zero_line(runs, newest):
-    names = [sim_name(sim) for sim, run in runs if run and clean(run, newest)]
-    return [f"• 0 failed: {', '.join(names)}"] if names else []
-
-
-def sim_line(sim, run, newest, primary):
+def run_part(sim, run, newest):
     name = sim_name(sim)
-    if run is not None and clean(run, newest):
-        return None
     if run is None:
-        return f"• {name}: no run"
+        return f"no {name} run"
     if not run.get("complete"):
-        return f"• {name}: no complete run"
+        return f"no complete {name} run"
     if not run_on_newest(run, newest):
-        return f'• {name}: newest run on {escape(release_short(run.get("release") or "an unknown release"))}'
-    if run is primary:
-        return f'• {name}: {link(run["url"], count_text(run))}'
-    return f"• {name}: {count_text(run)}"
+        return f'{name} on {escape(release_short(run.get("release") or "an unknown release"))}'
+    if run.get("fails") == 0:
+        return f"0 {name}"
+    return link(run_link(run), f'{run["fails"]} {name}')
+
+
+def client_line(api, client, newest):
+    parts = [run_part(sim, run, newest) for sim, run in client_runs(api, client)]
+    return f'*{link(client_page(client), label(client))}*: {" · ".join(parts)}'
 
 
 def group_text(group):
     eip = f'EIP-{group["eip"]} ' if group.get("eip") else ""
-    return f'• {eip}`{escape(str(group["test"]))}`: {group["count"]}'
+    return f'{eip}`{escape(str(group["test"]))}` {group["count"]}'
 
 
-def group_lines(client, run):
-    if run is None:
-        return []
-    groups = run.get("failure_groups")
+def group_line(client, run, limit):
+    groups = (run or {}).get("failure_groups")
     if not groups:
-        return ["• failing tests: see the hive run"]
-    lines = [f"_{sim_name(run['simulator'])} failures:_"] + [group_text(g) for g in groups[:MAX_GROUPS]]
-    if len(groups) > MAX_GROUPS:
-        lines.append(f"• {link(client_page(client), str(len(groups) - MAX_GROUPS) + ' more')}")
-    return lines
+        return []
+    parts = [group_text(g) for g in groups[:limit]]
+    if len(groups) > limit:
+        parts.append(link(client_page(client), f"{len(groups) - limit} more"))
+    return [f'_{sim_name(run["simulator"])} failures:_ {" · ".join(parts)}']
 
 
-def client_block(api, client, newest):
-    primary, runs = primary_run(api, client, newest), client_runs(api, client)
-    lines = [f"*{link(client_page(client), label(client))}*"]
-    lines += [line for sim, run in runs if (line := sim_line(sim, run, newest, primary))]
-    return lines + zero_line(runs, newest) + group_lines(client, primary)
+def kept(lines):
+    return [(line, None) for line in lines]
+
+
+def loose(lines, what):
+    return [(line, what) for line in lines]
 
 
 def clients_without_runs(api):
     return [c for c in config.CLIENTS if not has_runs(api, c)]
 
 
-def client_lines(api):
+def client_lines(api, group_limit=MAX_GROUPS):
     newest = api["eips"]["newest_release"]
     with_runs = [c for c in config.CLIENTS if has_runs(api, c)]
-    lines = [f"*Clients* on {escape(release_short(newest))}, newest hive run of each eels/consume-* simulator"] if with_runs else []
+    lines = kept([f"*Failed tests*, newest hive run of each simulator, on {escape(release_short(newest))}:"] if with_runs else [])
     failing_first = sorted((c for c in with_runs if not client_clean(api, c, newest)),
                            key=lambda c: not client_failing(api, c, newest))
     for c in failing_first:
-        lines += client_block(api, c, newest)
+        lines += kept([client_line(api, c, newest)]) + loose(group_line(c, primary_run(api, c, newest), group_limit), "failure groups")
     clean_clients = [c for c in config.CLIENTS if client_clean(api, c, newest)]
     if clean_clients:
         sims = sorted({sim_name(s) for c in clean_clients for s in simulators_of(api, c)})
-        lines.append(f"*0 failed* in {', '.join(sims)}: {', '.join(label(c) for c in clean_clients)}")
+        lines += kept([f"*0 failed* in {', '.join(sims)}: {', '.join(label(c) for c in clean_clients)}"])
     missing = clients_without_runs(api)
     if missing:
-        lines.append(f"_Hive runs missing from the site API: {', '.join(label(c) for c in missing)}_")
+        lines += kept([f"_Hive runs missing from the site API: {', '.join(label(c) for c in missing)}_"])
     return lines
 
 
@@ -332,15 +334,33 @@ def failing_clients(api):
     return [c for c in config.CLIENTS if client_failing(api, c, newest)]
 
 
+def has_command(api, client):
+    return any(run and run.get("reproduce") for _, run in client_runs(api, client))
+
+
 def reproduce_line(api):
-    clients = failing_clients(api)
+    clients = [c for c in failing_clients(api) if has_command(api, c)]
     if not clients:
         return []
-    return ["*Reproduce*: no verified command yet; each client page above lists the failing test ids"]
+    pages = ", ".join(link(client_page(c) + "#reproduce", label(c)) for c in clients)
+    return [f"*Reproduce*: hive command on the page of {pages}"]
+
+
+def behind_rows(api):
+    return [e for e in api["eips"]["eips"] if (e.get("eels_todo") or {}).get("kind") == "eels-update"]
+
+
+def behind_summary(api):
+    rows = behind_rows(api)
+    if not rows:
+        return []
+    commits = sum(e["eels_todo"]["behind"] for e in rows)
+    return [f'*Tests behind spec*: {plural(len(rows), "EIP")}, {plural(commits, "commit")} for test authors to cover, '
+            f'{link(config.SITE_ROOT + "/queue.html", "list")}']
 
 
 def behind_lines(api):
-    rows = [e for e in api["eips"]["eips"] if (e.get("eels_todo") or {}).get("kind") == "eels-update"]
+    rows = behind_rows(api)
     if not rows:
         return []
     lines = ["*Tests behind spec*, commits for test authors to cover:"]
@@ -392,8 +412,8 @@ def devnet_lines(api):
         lines += [f"• {label(c)}: no image tag" for c in config.CLIENTS if c not in devnets]
     links = devnet_links(api)
     if links:
-        lines.append(("" if lines else "*Devnet*: ") + " · ".join(links))
-    return lines
+        return kept(lines) + loose([("" if lines else "*Devnet*: ") + " · ".join(links)], "devnet links")
+    return kept(lines)
 
 
 def footer(api, spec_prs_failure):
@@ -433,22 +453,49 @@ def release_change(prev, now):
             f'(was {escape(release_short(prev["newest_release"]))}); client results are compared from the next post']
 
 
-def stage_link(api, eip):
+def stage_url(api, eip):
     commit = (eip_rows(api).get(eip) or {}).get("stage_commit")
     if not isinstance(commit, dict) or not commit.get("url"):
-        return ""
-    meta = (api["eips"].get("meta") or {}).get("eip") or config.META_EIP
-    return f' ({link(commit["url"], f"EIP-{meta} {str(commit.get("commit", ""))[:8]}")})'
+        return None
+    sha = str(commit.get("commit") or "")
+    return commit_link(sha) if re.fullmatch(r"[0-9a-f]{12,40}", sha) else commit["url"]
 
 
-def stage_changes(api, prev, now):
-    lines = []
+def commit_link(sha):
+    return f"{config.GITHUB}/{config.EIPS_REPO}/commit/{sha[:10]}"
+
+
+def stage_eip(api, eip):
+    url = stage_url(api, eip)
+    return link(url, f"EIP-{eip}") if url else f"EIP-{eip}"
+
+
+def stage_moves(prev, now):
+    moves = {}
     for eip in sorted(set(prev["stages"]) | set(now["stages"]), key=eip_key):
         a, b = prev["stages"].get(eip), now["stages"].get(eip)
-        if a == b:
+        if a != b:
+            move = f"added as {b}" if a is None else f"dropped, was {a}" if b is None else f"{a} → {b}"
+            moves.setdefault(move, []).append(eip)
+    return moves
+
+
+def meta_eip(api):
+    return (api["eips"].get("meta") or {}).get("eip") or config.META_EIP
+
+
+def meta_log(api):
+    return f"{config.GITHUB}/{config.EIPS_REPO}/commits/{config.EIPS_BRANCH}/EIPS/eip-{meta_eip(api)}.md"
+
+
+def stage_changes(api, prev, now, per_commit=True):
+    lines = []
+    for move, eips in stage_moves(prev, now).items():
+        if not per_commit and any(stage_url(api, e) for e in eips):
+            lines.append(f'• Stage {escape(move)}, see {link(meta_log(api), f"EIP-{meta_eip(api)} log")}: {", ".join(f"EIP-{e}" for e in eips)}')
             continue
-        move = f"added as {b}" if a is None else f"dropped (was {a})" if b is None else f"{a} → {b}"
-        lines.append(f"• EIP-{eip} {escape(move)}{stage_link(api, eip)}")
+        by = f", by EIP-{meta_eip(api)} commit" if any(stage_url(api, e) for e in eips) else ""
+        lines.append(f'• Stage {escape(move)}{by}: {", ".join(stage_eip(api, e) for e in eips)}')
     return lines
 
 
@@ -459,12 +506,12 @@ def compared(prev_run, run):
 def result_change(client, sim, prev_run, run):
     name = f"{label(client)} {sim_name(sim)}"
     if prev_run["complete"] and not run["complete"]:
-        return "worse", f'• {name}: no complete run (was {prev_run["fails"]}/{prev_run["ntests"]} failed)'
+        return "worse", f'• {name}: no complete run (was {prev_run["fails"]} failed)'
     if not prev_run["complete"] and run["complete"]:
-        return "better", f'• {name}: complete run again, {run["fails"]}/{run["ntests"]} failed'
+        return "better", f'• {name}: complete run again, {run["fails"]} failed'
     if run["complete"] and run["fails"] != prev_run["fails"]:
         kind = "worse" if run["fails"] > prev_run["fails"] else "better"
-        return kind, f'• {name}: {prev_run["fails"]} → {run["fails"]} failed of {run["ntests"]}'
+        return kind, f'• {name}: {prev_run["fails"]} → {run["fails"]} failed'
     return None
 
 
@@ -487,26 +534,27 @@ def subject_of(api, eip, commit):
 
 def spec_commit_line(api, eip, commit):
     row = subject_of(api, eip, commit) or {}
-    url = row.get("url") or f"{config.GITHUB}/{config.EIPS_REPO}/commit/{commit}"
+    url = commit_link(commit)
     return f'• EIP-{eip} spec: {link(url, row.get("subject") or "commit " + commit[:8])}'
 
 
-def spec_changes(api, prev, now):
+def spec_changes(api, prev, now, limit=MAX_SPEC_COMMITS):
     lines = []
     for eip in sorted(now["behind"], key=eip_key):
         seen = set(prev["behind"].get(eip) or [])
         lines += [spec_commit_line(api, eip, c) for c in now["behind"][eip] if c not in seen]
-    if len(lines) > MAX_SPEC_COMMITS:
-        more = len(lines) - MAX_SPEC_COMMITS
-        lines = lines[:MAX_SPEC_COMMITS] + [f'• {link(config.SITE_ROOT + "/changes.html", plural(more, "more spec commit"))}']
+    if len(lines) > limit:
+        more = len(lines) - limit
+        lines = lines[:limit] + [f'• {link(config.SITE_ROOT + "/changes.html", plural(more, "more spec commit"))}']
     return lines
 
 
-def change_lines(api, prev, now, with_tests=True):
+def change_lines(api, prev, now, with_tests=True, spec_limit=MAX_SPEC_COMMITS, per_commit=True):
     if not with_tests:
-        return stage_changes(api, prev, now)
+        return kept(stage_changes(api, prev, now))
     found = result_changes(prev, now)
-    return release_change(prev, now) + stage_changes(api, prev, now) + found["worse"] + found["better"] + spec_changes(api, prev, now)
+    return (kept(release_change(prev, now) + stage_changes(api, prev, now, per_commit) + found["worse"])
+            + loose(found["better"], "better results") + loose(spec_changes(api, prev, now, spec_limit), "spec commits"))
 
 
 def since(prev):
@@ -520,7 +568,7 @@ def reset_line(reason):
 def failing_line(api):
     clients = failing_clients(api)
     missing = clients_without_runs(api)
-    text = ", ".join(label(c) for c in clients) if clients else "none"
+    text = ", ".join(link(client_page(c), label(c)) for c in clients) if clients else "none"
     if missing:
         text += f"; hive runs missing for {', '.join(label(c) for c in missing)}"
     return f"Failing clients: {text}"
@@ -530,33 +578,69 @@ def quiet_text(api, prev):
     return lines_text([title(api), f'No changes since {day(prev["snapshot"])}.', failing_line(api)])
 
 
-def what_changed(api, prev, reason):
+def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True):
     reason = reason or (NO_STATE if prev is None else reset_reason(prev, state(api)))
     if reason:
-        return [reset_line(reason)], False
-    lines = change_lines(api, prev, state(api))
-    return [since(prev) + ":"] + lines, not lines
+        return kept([reset_line(reason)]), False
+    lines = change_lines(api, prev, state(api), spec_limit=spec_limit, per_commit=per_commit)
+    return kept([since(prev) + ":"]) + lines, not lines
+
+
+def dropped_line(level, cut=()):
+    what = ", ".join(DROPS[:level] + tuple(cut))
+    return f'_Left out to fit Slack: {what}; {link(config.SITE_ROOT + "/", "see the site")}._'
+
+
+def body(api, prev, reason, level):
+    changed = what_changed(api, prev, reason, FEW_SPEC_COMMITS if level >= 2 else MAX_SPEC_COMMITS, level < 4)[0]
+    behind = behind_summary(api) if level >= 3 else behind_lines(api)
+    lines = (kept(title_lines(api)) + changed + client_lines(api, 1 if level else MAX_GROUPS) + loose(reproduce_line(api), "reproduce line")
+             + loose(behind, "tests behind spec") + devnet_lines(api))
+    return lines + kept([dropped_line(level)] if level else [])
 
 
 def render(api, prev=None, spec_prs_failure=None, reason=None):
-    changed, quiet = what_changed(api, prev, reason)
-    if quiet:
+    if what_changed(api, prev, reason)[1]:
         return quiet_text(api, prev)
-    lines = title_lines(api) + changed + client_lines(api) + reproduce_line(api) + behind_lines(api) + devnet_lines(api)
-    return fit(lines, footer(api, spec_prs_failure))
+    last = footer(api, spec_prs_failure)
+    for level in range(len(DROPS) + 1):
+        lines = body(api, prev, reason, level)
+        if fits(assembled(lines, last)):
+            return assembled(lines, last)
+    return trimmed(lines[:-1], last)
 
 
 def lines_text(lines):
     return "\n".join(lines) + "\n"
 
 
-def fit(lines, last):
-    cut = f'_Cut to fit Slack; the rest is on {link(config.SITE_ROOT + "/", "the site")}._'
-    if len(lines_text(lines + [last])) <= MAX_CHARS:
-        return lines_text(lines + [last])
-    while lines and len(lines_text(lines + [cut, last])) > MAX_CHARS:
-        lines = lines[:-1]
-    return lines_text(lines + [cut, last])
+def visible(text):
+    return html.unescape(LINK.sub(r"\1", text))
+
+
+def fits(text):
+    return len(text) <= MAX_RAW and len(visible(text)) <= MAX_VISIBLE
+
+
+def assembled(lines, last):
+    return lines_text([line for line, _ in lines] + [last])
+
+
+def trimmed(lines, last):
+    cut = []
+    while not fits(assembled(lines + cut_note(cut), last)) and any(what for _, what in lines):
+        lines, what = without_last_loose(lines)
+        cut = cut if what in cut else cut + [what]
+    return assembled(lines + cut_note(cut), last)
+
+
+def cut_note(cut):
+    return kept([dropped_line(len(DROPS), tuple(cut))]) if cut else []
+
+
+def without_last_loose(lines):
+    at = max(i for i, (_, what) in enumerate(lines) if what)
+    return lines[:at] + lines[at + 1:], lines[at][1]
 
 
 def unavailable_text(api, now):
@@ -577,8 +661,8 @@ def partial_text(api, prev, reason=None):
     if reason:
         lines.append(reset_line(reason))
     else:
-        lines += [since(prev) + ":"] + (change_lines(api, prev, now, with_tests=False) or ["• no stage changes"])
-    return fit(lines, footer(api, spec_prs_failure))
+        lines += [since(prev) + ":"] + ([line for line, _ in change_lines(api, prev, now, with_tests=False)] or ["• no stage changes"])
+    return trimmed(kept(lines), footer(api, spec_prs_failure))
 
 
 def partial_state(api, prev):

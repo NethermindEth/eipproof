@@ -42,8 +42,8 @@ def edit(path, change):
 
 
 def no_test_results(text):
-    assert not re.search(r"\d+/\d+ failed|\d+ failed of|0 failed", text)
-    for word in ("*Clients*", "Tests behind spec", "Reproduce", "Devnet", "hive images", "New test release", "spec:"):
+    assert not re.search(r"\d+/\d+ failed|\d+ → \d+ failed|0 failed|\|\d+ (engine|enginex|rlp|wirex)>", text)
+    for word in ("*Failed tests*", "Tests behind spec", "Reproduce", "Devnet", "hive images", "New test release", "spec:"):
         assert word not in text
 
 
@@ -233,7 +233,7 @@ def test_partial_names_problems_and_leaves_out_test_results(tmp_path):
     assert lines[2] == "• <https://hive.ethpandaops.io/|hive>: results page returned HTTP 502"
     assert lines[3] == "• <https://github.com/ethereum/execution-specs/releases|EELS>: release list timed out"
     no_test_results(text)
-    assert "• EIP-8141 Considered → Scheduled" in lines
+    assert "• Stage Considered → Scheduled: EIP-8141" in lines
     assert lines[-1] == "<https://nethermindeth.github.io/eipproof/|eipproof> · <https://nethermindeth.github.io/eipproof/changes.html|21 open spec PRs>"
     now = digest.state(api)
     assert new_state == {**now, "results": prev["results"], "newest_release": prev["newest_release"], "behind": prev["behind"]}
@@ -365,7 +365,7 @@ def test_cli_spec_prs_only_writes_partial_mode_and_state(tmp_path, capsys, monke
     prev, out, mode = tmp_path / "prev.json", tmp_path / "state.json", tmp_path / "mode.txt"
     prev.write_text(json.dumps(prev_state))
     cli.main(["digest", "--api", str(api), "--prev", str(prev), "--state-out", str(out), "--mode-out", str(mode)])
-    assert "• EIP-8141 Considered → Scheduled" in capsys.readouterr().out
+    assert "• Stage Considered → Scheduled: EIP-8141" in capsys.readouterr().out
     assert mode.read_text() == "partial\n"
     assert json.loads(out.read_text()) == {**digest.state(digest.load(API)), "pending": prev_state["pending"]}
 
@@ -379,7 +379,7 @@ def test_spec_prs_with_other_source_hides_tests_and_pr_count(tmp_path):
     assert f"• <{SPEC_PRS_URL}|spec-prs>: pull request list returned HTTP 502" in text
     assert UNREADABLE_PRS_LINE in text.splitlines()
     assert "21 open spec PRs" not in text
-    assert "• EIP-8141 Considered → Scheduled" in text
+    assert "• Stage Considered → Scheduled: EIP-8141" in text
     assert new_state == {**digest.state(api), "results": prev["results"], "newest_release": prev["newest_release"],
                          "behind": prev["behind"], "pending": prev["pending"]}
 
@@ -476,6 +476,11 @@ def live_docs():
     }
 
 
+def with_commands(docs):
+    for client in ("go-ethereum", "besu"):
+        docs[f"client/{client}.json"]["runs"][0]["reproduce"] = {"command": "./hive --sim=x", "group": {}, "checked": {"client": "go-ethereum", "date": "2026-12-29"}}
+
+
 def write_api(tmp_path, change=None):
     docs = live_docs()
     if change:
@@ -510,7 +515,7 @@ def busy_prev(api):
 
 def run_digest(api, prev, reason=None):
     kind, text, new_state = digest.digest(api, prev, NOW_LIVE, reason)
-    assert len(text) <= digest.MAX_CHARS
+    assert len(text) <= digest.MAX_RAW and len(digest.visible(text)) <= digest.MAX_VISIBLE
     return kind, text, new_state
 
 
@@ -524,19 +529,20 @@ def test_busy_week_matches_golden(tmp_path):
 def test_busy_week_lists_worse_before_better_and_new_spec_commits(tmp_path):
     api = live(tmp_path)
     lines = run_digest(api, busy_prev(api))[1].splitlines()
-    worse, better = lines.index("• Reth engine: 5 → 7 failed of 41628"), lines.index("• Besu wirex: 180 → 170 failed of 82558")
+    worse, better = lines.index("• Reth engine: 5 → 7 failed"), lines.index("• Besu wirex: 180 → 170 failed")
     assert worse < better
-    assert f"• EIP-8141 spec: <{EIPS}/commit/ab15ef23{'0' * 32}|Update EIP-8141: allow &lt;self&gt; deploy &amp; more>" in lines
+    assert f"• EIP-8141 spec: <{EIPS}/commit/ab15ef2300|Update EIP-8141: allow &lt;self&gt; deploy &amp; more>" in lines
     assert not any("forward compatibility" in line for line in lines)
-    assert f"• EIP-8483 Considered → Scheduled (<{EIPS}/commit/c4f09a4f{'0' * 32}|EIP-8081 c4f09a4f>)" in lines
-    assert "• EIP-7666 dropped (was Considered)" in lines
+    assert f"• Stage Considered → Scheduled, by EIP-8081 commit: <{EIPS}/commit/c4f09a4f00|EIP-8483>" in lines
+    assert "• Stage dropped, was Considered: EIP-7666" in lines
 
 
 def test_quiet_week_matches_golden(tmp_path):
     api = live(tmp_path)
     kind, text, _ = run_digest(api, last_week(api))
     golden("digest-quiet.golden.txt", text)
-    assert text.splitlines() == ["*Hegotá weekly* · 2026-12-28 23:04 UTC", "No changes since 2026-12-21.", "Failing clients: Geth, Reth, Besu"]
+    pages = ", ".join(f"<https://nethermindeth.github.io/eipproof/client-{c}.html|{n}>" for c, n in (("go-ethereum", "Geth"), ("reth", "Reth"), ("besu", "Besu")))
+    assert text.splitlines() == ["*Hegotá weekly* · 2026-12-28 23:04 UTC", "No changes since 2026-12-21.", f"Failing clients: {pages}"]
 
 
 def test_first_post_without_state_matches_golden(tmp_path):
@@ -570,7 +576,7 @@ def test_stage_move_alone_is_not_a_quiet_week(tmp_path):
     prev["stages"]["8141"] = "Considered"
     kind, text, _ = run_digest(api, prev)
     golden("digest-stage-move.golden.txt", text)
-    assert text.splitlines()[2:4] == ["*Since 2026-12-21*:", f"• EIP-8141 Considered → Scheduled (<{EIPS}/commit/e400af28{'0' * 32}|EIP-8081 e400af28>)"]
+    assert text.splitlines()[2:4] == ["*Since 2026-12-21*:", f"• Stage Considered → Scheduled, by EIP-8081 commit: <{EIPS}/commit/e400af2800|EIP-8141>"]
 
 
 def test_new_release_on_the_same_line_skips_client_comparison(tmp_path):
@@ -598,8 +604,7 @@ def test_client_on_an_old_release_gets_no_pass_claim(tmp_path):
     text = run_digest(live(tmp_path, old_release_runs), None, digest.NO_STATE)[1]
     golden("digest-old-release.golden.txt", text)
     lines = text.splitlines()
-    block = lines[lines.index("*<https://nethermindeth.github.io/eipproof/client-nethermind.html|Nethermind>*"):]
-    assert block[1:3] == ["• rlp: newest run on v0.1.0", "• 0 failed: engine, enginex, wirex"]
+    assert "*<https://nethermindeth.github.io/eipproof/client-nethermind.html|Nethermind>*: 0 engine · 0 enginex · rlp on v0.1.0 · 0 wirex" in lines
     assert any(line.endswith(": ethrex") and line.startswith("*0 failed*") for line in lines)
 
 
@@ -612,17 +617,17 @@ def test_incomplete_run_is_no_complete_run(tmp_path):
     api = live(tmp_path, incomplete_runs)
     text = run_digest(api, last_week(live(tmp_path / "prev")))[1]
     golden("digest-incomplete.golden.txt", text)
-    assert "• wirex: no complete run" in text and "• rlp: no complete run" in text
+    assert "|ethrex>*: 0 engine · 0 enginex · 0 rlp · no complete wirex run\n" in text and " · no complete rlp run · " in text
     assert "*0 failed* in engine, enginex, rlp, wirex: Nethermind\n" in text
-    assert "• Reth rlp: no complete run (was 6/41579 failed)" in text
+    assert "• Reth rlp: no complete run (was 6 failed)" in text
 
 
 def test_client_is_not_clean_when_another_simulator_fails(tmp_path):
     def wirex_fails(docs):
         docs["client/nethermind.json"]["runs"][3] = hive_run("wirex", 4, 41279)
     text = run_digest(live(tmp_path, wirex_fails), None, digest.NO_STATE)[1]
-    assert "• wirex: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-4.json&suitename=eels%2Fconsume-wirex|4/41279 failed>" in text
-    assert "• failing tests: see the hive run" in text
+    assert "|Nethermind>*: 0 engine · 0 enginex · 0 rlp · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-4.json|4 wirex>\n" in text
+    assert "_engine failures:_" not in text.split("|Nethermind>*")[1].split("\n")[1]
     assert "*0 failed* in engine, enginex, rlp, wirex: ethrex\n" in text
 
 
@@ -661,9 +666,9 @@ def test_missing_new_fields_give_a_shorter_digest(tmp_path):
     kind, text, _ = run_digest(api, prev)
     assert kind == "normal"
     assert "_Hive runs missing from the site API: Nethermind, Geth, Reth, ethrex, Besu_" in text
-    assert "0 failed" not in text and "failed of" not in text and "Reproduce" not in text
-    assert "• EIP-8483 Considered → Scheduled\n" in text
-    assert f"• EIP-8141 spec: <{EIPS}/commit/ab15ef23{'0' * 32}|commit ab15ef23>" in text
+    assert "0 failed" not in text and "Failed tests" not in text and "Reproduce" not in text
+    assert "• Stage Considered → Scheduled: EIP-8483\n" in text
+    assert f"• EIP-8141 spec: <{EIPS}/commit/ab15ef2300|commit ab15ef23>" in text
     assert "notes.ethereum.org" not in text and "hive images under test: hegota-devnet-1" in text
     assert len(text) < len(run_digest(live(tmp_path / "full"), prev)[1])
 
@@ -680,7 +685,9 @@ def test_long_text_is_cut_to_fit_slack(tmp_path):
     def many(docs):
         docs["eips.json"]["eips"] += [eip_row(str(9000 + i), "Considered", behind=[f"{i:08x}" + "0" * 32]) for i in range(40)]
     text = run_digest(live(tmp_path, many), None, digest.NO_STATE)[1]
-    assert "_Cut to fit Slack; the rest is on <https://nethermindeth.github.io/eipproof/|the site>._" in text
+    assert "*Tests behind spec*: 42 EIPs, 43 commits for test authors to cover, <https://nethermindeth.github.io/eipproof/queue.html|list>" in text
+    assert ("_Left out to fit Slack: failure groups after the first, spec commits after 3, per-EIP tests behind spec; "
+            "<https://nethermindeth.github.io/eipproof/|see the site>._") in text
     assert text.splitlines()[-1].startswith("<https://nethermindeth.github.io/eipproof/|eipproof> · ")
 
 
@@ -706,5 +713,59 @@ def test_cli_without_prev_says_there_is_no_state(tmp_path, capsys, monkeypatch):
 def test_lines_are_short_for_a_phone(tmp_path):
     api = live(tmp_path)
     text = run_digest(api, busy_prev(api))[1]
-    visible = [re.sub(r"<[^|>]+\|([^>]+)>", r"\1", line) for line in text.splitlines()]
+    visible = [digest.visible(line) for line in text.splitlines() if "failures:_" not in line]
     assert max(len(line) for line in visible) <= 90
+
+
+def test_reproduce_line_links_only_pages_that_have_a_command(tmp_path):
+    lines = run_digest(live(tmp_path, with_commands), None, digest.NO_STATE)[1].splitlines()
+    page = "https://nethermindeth.github.io/eipproof/client-{}.html#reproduce"
+    assert f"*Reproduce*: hive command on the page of <{page.format('go-ethereum')}|Geth>, <{page.format('besu')}|Besu>" in lines
+    assert not any("Reproduce" in line for line in run_digest(live(tmp_path / "plain"), None, digest.NO_STATE)[1].splitlines())
+
+
+LONG = "test_" + "very_long_parametrized_name_of_a_frame_transaction_case_" * 2
+SIMS = ("engine", "enginex", "rlp", "wirex")
+
+
+def worst_run(client, sim, n):
+    run = hive_run(sim, 100 + n, groups=[(str(8000 + g), f"{LONG}{g}", 50 - g) for g in range(8)] if sim == "engine" else None)
+    run["url"] = f"{HIVE}/suite.html?suiteid=1798437605-{client[:4]}{sim}{'0' * (32 - len(client[:4] + sim))}.json&suitename=eels%2Fconsume-{sim}"
+    return run
+
+
+def worst_case(docs):
+    for n, client in enumerate(config.CLIENTS):
+        docs[f"client/{client}.json"] = client_doc(client, [worst_run(client, sim, n) for sim in SIMS])
+    docs["eips.json"]["eips"] += [eip_row(str(9100 + i), "Scheduled", f"{i:08x}" + "f" * 32,
+                                          [f"{i:02x}{j:06x}" + "e" * 32 for j in range(2)],
+                                          [f"Update EIP-{9100 + i}: {'rename every field of the frame transaction ' * 2}{j}" for j in range(2)])
+                                  for i in range(6)] + [eip_row("9106", "Scheduled", "6" * 40)]
+    with_commands(docs)
+
+
+def worst_prev(api):
+    prev = last_week(api)
+    for eip in ("9100", "9101", "9102", "9103", "9104", "9105", "9106", "8141", "8483", "7851"):
+        prev["stages"][eip] = "Considered" if eip.startswith("91") else "Proposed"
+    prev["behind"] = {}
+    return prev
+
+
+def test_worst_case_keeps_both_limits_protected_lines_and_links(tmp_path):
+    api = live(tmp_path, worst_case)
+    prev = worst_prev(api)
+    text = run_digest(api, prev)[1]
+    lines = text.splitlines()
+    assert len(text) <= digest.MAX_RAW and len(digest.visible(text)) <= digest.MAX_VISIBLE
+    full = [line for line, _ in digest.body(api, prev, None, 0)]
+    protected = [line for line, what in digest.body(api, prev, None, len(digest.DROPS)) if what is None and not line.startswith("_Left out")]
+    assert sum(line.count(", EIP-") + 1 for line in protected if line.startswith("• Stage ")) == 10
+    assert sum(line.startswith("*<") and "*: " in line for line in protected) == 5
+    assert all(line in lines for line in protected)
+    assert "*Devnet*: hive images under test: hegota-devnet-1" in lines
+    assert any(line.startswith("_Left out to fit Slack: failure groups after the first") for line in lines)
+    assert len(digest.LINK.findall(text)) == text.count("<") == text.count(">") == text.count("|")
+    assert all(line in full or line.startswith(("_Left out", "*Tests behind spec*:", "_engine failures:_", "• <", "• Stage ")) for line in lines[:-1])
+    assert all(len(line) > 40 for line in lines[:-1] if line.startswith("• Stage "))
+    assert lines[-1].startswith("<https://nethermindeth.github.io/eipproof/|eipproof> · ")
