@@ -70,7 +70,7 @@ def build_fork(args, offline, live_failed):
     if offline:
         path = latest_snapshot()
     else:
-        path = build.write_snapshot(build.snapshot(snap_dir()), snap_dir())
+        path = build.write_snapshot(build.snapshot(snap_dir(), data_dir=args.data), snap_dir())
     print(f"fork {config.FORK}  snapshot {path}")
     snap = build.load_snapshot(path)
     snap["source"] = "snapshot" if offline else "live"

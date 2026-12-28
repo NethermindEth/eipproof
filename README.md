@@ -64,7 +64,7 @@ When upstream renames a fork's release line, append the new prefix to that fork'
 
 - `ci` runs on every PR and on `main`: tests, an offline build, `make check` and the smoke check on the built site. `main` is protected: changes land through a PR with a green `test` check on an up-to-date branch.
 - `pages` deploys only after `ci` passes on the same commit of `main`, and every hour after `make test`.
-- If only the list of open `ethereum/EIPs` PRs cannot be read, the live build goes on: pending spec PRs come from the newest previous snapshot, or none if there is no snapshot, and `source_problems` says so.
+- If the list of open `ethereum/EIPs` PRs, or the files of one of them, cannot be read after retries, the live build goes on: pending spec PRs for the affected EIPs come from the newest earlier snapshot of the fork (the `--data` archive when given, else `snapshots/`) if it was taken at most 7 days ago, or none otherwise, and one `spec-prs` item in `source_problems` gives the date of the reused list or says no pending PRs are shown.
 - If the live build fails, the site is built from the committed snapshot. Every page then shows "data from snapshot <date>", `api/status.json` has `"source": "snapshot"`, and the run has a warning. After 3 failures in a row the run opens or updates the issue "pages: live build falls back to snapshot"; the next live build closes it.
 - After each deploy, `python -m eipproof.smoke <url> <sha>` checks the live pages and JSON, and fails the run if they are wrong.
 - Run `pages` by hand with `force_fallback` to test the snapshot path.

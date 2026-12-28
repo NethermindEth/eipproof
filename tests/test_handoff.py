@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from eipproof import build, cli, config, handoff, render
+from eipproof import build, cli, codepr, config, handoff, impact, render
 
 SNAP = os.path.join(cli.ROOT, "snapshots", "2026-11-03.json")
 
@@ -200,15 +200,21 @@ def test_feed_shows_open_spec_prs_as_not_counted(site):
     assert any(p["number"] == 12304 for p in doc["pending"])
 
 
-def specs_without_tests(monkeypatch, tmp_path, open_listing):
+SPEC_NOW = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
+EARLIER = [{"number": 12304, "title": "Update EIP-7906", "url": "https://github.com/ethereum/EIPs/pull/12304", "merged": False}]
+PULLS_URL = f"https://github.com/{config.EIPS_REPO}/pulls"
+
+
+def specs_without_tests(monkeypatch, tmp_path, open_listing, eips=("7906",), data_dir=None):
     revision = {"commit": "a" * 40, "date": "2026-12-01T00:00:00Z", "subject": "Update EIP-7906", "blob": "b" * 40, "order": 0}
     monkeypatch.setattr(build.sources, "git", lambda repo, *args: "")
+    monkeypatch.setattr(build.sources.time, "sleep", lambda s: None)
     monkeypatch.setattr(build, "eels_test_dirs", lambda repo, tag: {})
-    monkeypatch.setattr(build.index, "meta_stages", lambda text: {"7906": [config.TRACKED_STAGES[0]]})
+    monkeypatch.setattr(build.index, "meta_stages", lambda text: {eip: [config.TRACKED_STAGES[0]] for eip in eips})
     monkeypatch.setattr(build, "spec_revisions", lambda repo, eip: (f"EIPS/eip-{eip}.md", [revision]))
     monkeypatch.setattr(build.handoff, "list_prs", open_listing)
     logged = []
-    specs = build.collect_specs("eips", "eels", "tests-x@v1", logged.append, str(tmp_path))
+    specs = build.collect_specs("eips", "eels", "tests-x@v1", logged.append, str(tmp_path), data_dir, SPEC_NOW)
     return specs, logged
 
 
@@ -216,15 +222,20 @@ def failed_open_listing(repo, state):
     raise subprocess.CalledProcessError(1, ["gh", "api"], stderr="HTTP 502: Bad Gateway token ghp_leaked123")
 
 
+def write_earlier(directory, name, taken_at, pending):
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, name), "w") as f:
+        json.dump({"taken_at": taken_at, "eips": {"7906": {"pending": pending}}}, f)
+
+
 def test_failed_open_spec_pr_list_keeps_the_live_build_with_the_previous_pending(monkeypatch, tmp_path):
-    earlier = [{"number": 12304, "title": "Update EIP-7906", "url": "https://github.com/ethereum/EIPs/pull/12304", "merged": False}]
-    (tmp_path / "2026-11-01.json").write_text(json.dumps({"eips": {"7906": {"pending": []}}}))
-    (tmp_path / "2026-12-20.json").write_text(json.dumps({"eips": {"7906": {"pending": earlier}}}))
+    write_earlier(tmp_path, "2026-12-20.json", "2026-12-20T00:00:00Z", [])
+    write_earlier(tmp_path, "2026-12-27.json", "2026-12-27T00:00:00Z", EARLIER)
     specs, logged = specs_without_tests(monkeypatch, tmp_path, failed_open_listing)
-    assert specs["eips"]["7906"]["pending"] == earlier
-    assert [(p["source"], p["url"]) for p in specs["source_problems"]] == [("eips", f"https://github.com/{config.EIPS_REPO}/pulls")]
+    assert specs["eips"]["7906"]["pending"] == EARLIER
+    assert [(p["source"], p["url"]) for p in specs["source_problems"]] == [("spec-prs", PULLS_URL)]
     assert "HTTP 502: Bad Gateway" in specs["source_problems"][0]["problem"]
-    assert "reused from the previous snapshot" in specs["source_problems"][0]["problem"]
+    assert "reused from the snapshot taken 2026-12-27T00:00:00Z" in specs["source_problems"][0]["problem"]
     assert any("HTTP 502: Bad Gateway token ***" in line for line in logged)
     assert not any("ghp_leaked123" in line for line in logged + [specs["source_problems"][0]["problem"]])
 
@@ -235,7 +246,124 @@ def test_failed_open_spec_pr_list_without_a_previous_snapshot_shows_no_pending(m
     assert "no pending PRs shown" in specs["source_problems"][0]["problem"]
 
 
+def test_pending_list_older_than_seven_days_is_not_reused(monkeypatch, tmp_path):
+    write_earlier(tmp_path, "2026-11-03.json", "2026-11-03T00:00:00Z", EARLIER)
+    specs, _ = specs_without_tests(monkeypatch, tmp_path, failed_open_listing)
+    assert specs["eips"]["7906"]["pending"] == []
+    assert "no pending PRs shown" in specs["source_problems"][0]["problem"]
+
+
+def test_pending_list_comes_from_the_newest_data_archive_of_the_fork(monkeypatch, tmp_path):
+    committed, data = tmp_path / "committed", tmp_path / "data"
+    write_earlier(committed, "2026-12-27.json", "2026-12-27T00:00:00Z", [])
+    write_earlier(data / "snapshots", "20261227T100000Z.json", "2026-12-27T10:00:00Z", [])
+    write_earlier(data / "snapshots", "20261228T090000Z.json", "2026-12-28T09:00:00Z", EARLIER)
+    write_earlier(data / "snapshots" / "glamsterdam", "20261228T110000Z.json", "2026-12-28T11:00:00Z", [])
+    specs, _ = specs_without_tests(monkeypatch, committed, failed_open_listing, data_dir=str(data))
+    assert specs["eips"]["7906"]["pending"] == EARLIER
+    assert "taken 2026-12-28T09:00:00Z" in specs["source_problems"][0]["problem"]
+
+
+def test_glamsterdam_reads_its_own_data_archive(monkeypatch, tmp_path):
+    write_earlier(tmp_path / "snapshots", "20261228T110000Z.json", "2026-12-28T11:00:00Z", [])
+    write_earlier(tmp_path / "snapshots" / "glamsterdam", "20261228T090000Z.json", "2026-12-28T09:00:00Z", EARLIER)
+    config.use("glamsterdam")
+    try:
+        specs, _ = specs_without_tests(monkeypatch, tmp_path / "committed", failed_open_listing, data_dir=str(tmp_path))
+    finally:
+        config.use(config.DEFAULT_FORK)
+    assert specs["eips"]["7906"]["pending"] == EARLIER
+
+
+def unreadable_pr_files(monkeypatch, failures_before_success=None):
+    calls = []
+
+    def fake(path):
+        calls.append(path)
+        if failures_before_success is None or len(calls) <= failures_before_success:
+            raise subprocess.CalledProcessError(1, ["gh", "api"], stderr="HTTP 504: Gateway Timeout")
+        return [{"filename": "EIPS/eip-7906.md"}]
+
+    monkeypatch.setattr(build.sources, "gh_api", fake)
+    return calls
+
+
+def two_open_spec_prs(repo, state):
+    return [pull(1, "Update EIP-7906"), pull(2, "Update EIP-7928")], False
+
+
+def test_unreadable_spec_pr_files_keep_the_build_with_one_problem(monkeypatch, tmp_path):
+    write_earlier(tmp_path, "2026-12-27.json", "2026-12-27T00:00:00Z", EARLIER)
+    calls = unreadable_pr_files(monkeypatch)
+    specs, logged = specs_without_tests(monkeypatch, tmp_path, two_open_spec_prs, eips=("7906", "7928"))
+    assert len(calls) == 2 * handoff.TRIES
+    assert specs["eips"]["7906"]["pending"] == EARLIER and specs["eips"]["7928"]["pending"] == []
+    assert [(p["source"], p["url"]) for p in specs["source_problems"]] == [("spec-prs", PULLS_URL)]
+    problem = specs["source_problems"][0]["problem"]
+    assert "2 EIP(s)" in problem and "HTTP 504: Gateway Timeout" in problem and "taken 2026-12-27T00:00:00Z" in problem
+    assert sum("open spec PRs" in line for line in logged) == 2
+
+
+def test_unreadable_spec_pr_files_without_a_recent_list_show_no_pending(monkeypatch, tmp_path):
+    write_earlier(tmp_path, "2026-11-03.json", "2026-11-03T00:00:00Z", EARLIER)
+    unreadable_pr_files(monkeypatch)
+    specs, _ = specs_without_tests(monkeypatch, tmp_path, two_open_spec_prs, eips=("7906",))
+    assert specs["eips"]["7906"]["pending"] == []
+    assert "no pending PRs shown" in specs["source_problems"][0]["problem"]
+
+
+def test_spec_pr_files_are_retried(monkeypatch, tmp_path):
+    calls = unreadable_pr_files(monkeypatch, failures_before_success=handoff.TRIES - 1)
+    specs, _ = specs_without_tests(monkeypatch, tmp_path, two_open_spec_prs, eips=("7906",))
+    assert len(calls) == handoff.TRIES
+    assert [p["number"] for p in specs["eips"]["7906"]["pending"]] == [1] and specs["source_problems"] == []
+
+
 def test_readable_open_spec_pr_list_adds_no_source_problem(monkeypatch, tmp_path):
     monkeypatch.setattr(build.sources, "gh_api", lambda path: [])
     specs, _ = specs_without_tests(monkeypatch, tmp_path, lambda repo, state: ([pull(1, "Unrelated")], False))
     assert specs["eips"]["7906"]["pending"] == [] and specs["source_problems"] == []
+
+
+def overlay_collectors(monkeypatch, gh_api):
+    monkeypatch.setattr(handoff.sources, "gh_api", gh_api)
+    monkeypatch.setattr(handoff.sources.time, "sleep", lambda s: None)
+    monkeypatch.setattr(codepr, "tree_files", lambda client, eips: ("c" * 40, [], {}))
+    monkeypatch.setattr(impact, "CHECKED", {})
+    snap = snap_with(None)
+    snap["linked_prs"] = handoff.collect(list(snap["eips"]), log=lambda *_: None, now=NOW)
+    snap["code_status"] = codepr.collect(snap["eips"], log=lambda *_: None, now=NOW)
+    snap["pr_impact"] = impact.collect(config.CLIENT_REPO[impact.CLIENT], {eip: "" for eip in snap["eips"]}, log=lambda *_: None)
+    return snap
+
+
+def failing_gh_api(path):
+    raise subprocess.CalledProcessError(1, ["gh", "api"], stderr="HTTP 502: Bad Gateway")
+
+
+def test_failed_github_calls_never_abort_the_overlay_collectors(monkeypatch, tmp_path):
+    snap = overlay_collectors(monkeypatch, failing_gh_api)
+    assert {block["state"] for block in snap["linked_prs"].values()} == {"unreachable"}
+    assert {block["state"] for block in snap["code_status"].values()} == {"unreachable"}
+    assert snap["pr_impact"]["state"] == "unreachable" and snap["pr_impact"]["prs"] == []
+    cells, _ = cli.write_site(snap, str(tmp_path))
+    assert cells
+
+
+def test_failed_github_calls_after_the_pr_list_never_abort_the_overlay_collectors(monkeypatch, tmp_path):
+    merged = pull(7, "EIP-7906 feature", state="closed", merged_at="2026-11-01T00:00:00Z")
+    merged.update(base={"ref": "feature"}, merge_commit_sha="d" * 40)
+
+    def list_only(path):
+        if "/pulls?state=open" in path:
+            return [pull(9, "EIP-7906 work")]
+        if "/pulls?state=closed" in path:
+            return [merged]
+        return failing_gh_api(path)
+
+    snap = overlay_collectors(monkeypatch, list_only)
+    assert {block["state"] for block in snap["linked_prs"].values()} == {"ok"}
+    assert any(block["state"] == "ok" for block in snap["code_status"].values())
+    assert snap["pr_impact"]["state"] == "ok" and snap["pr_impact"]["checked"] == 0
+    cells, _ = cli.write_site(snap, str(tmp_path))
+    assert cells
