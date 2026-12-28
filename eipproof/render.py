@@ -1,3 +1,4 @@
+import functools
 import html
 import json
 import os
@@ -154,11 +155,17 @@ def added_lines(diff):
     return [l[1:] for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++")]
 
 
+@functools.lru_cache(maxsize=8)
+def token_pattern(tokens):
+    longest_first = sorted({t for t in tokens if t}, key=len, reverse=True)
+    return re.compile("(" + "|".join(map(re.escape, longest_first)) + ")") if longest_first else None
+
+
 def tokens_marked(text, tokens):
-    tokens = sorted({t for t in tokens if t}, key=len, reverse=True)
-    if not tokens:
+    pattern = token_pattern(tuple(tokens))
+    if not pattern:
         return E(text)
-    parts = re.split("(" + "|".join(map(re.escape, tokens)) + ")", text)
+    parts = pattern.split(text)
     return "".join(f"<mark>{E(p)}</mark>" if i % 2 else E(p) for i, p in enumerate(parts))
 
 
