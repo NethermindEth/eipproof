@@ -5,7 +5,7 @@ import os
 import re
 from datetime import datetime
 
-from . import build, codepr, config, diverge, handoff, impact, index
+from . import build, codepr, config, diverge, handoff, impact, index, reproduce
 from .chain import EELS, cell_action, chain, delta_verbs, eels_action, eels_todo, headline_text, queue, release_short
 
 E = html.escape
@@ -971,7 +971,7 @@ def client_page_html(client, snap, cells, items):
             + f'<div class="split"><section><h2>To do <span class="muted small">most important first</span></h2>{todo_html}</section>'
             f'<section><h2>Run</h2>{receipt}</section></div>'
             f'<section><h2>EIPs <span class="muted small">open a cell for the why and the evidence</span></h2>{legend_html()}<ul class="elist">{rows}</ul></section>'
-            + client_prs_section(snap, client, [c["eip"] for c in mine]) + cell_templates(mine, snap))
+            + reproduce_html(client, snap) + client_prs_section(snap, client, [c["eip"] for c in mine]) + cell_templates(mine, snap))
 
 
 QUEUE_STATE = {"run-fail": "fail", "open-delta": "open", "stale-release": "stale-release", "run-missing": "no-run"}
@@ -1602,7 +1602,35 @@ def run_entry(row, matrix_run):
     if matrix_run and matrix_run.get("file") == row["file"] and "results" in matrix_run:
         entry["image"] = matrix_run.get("image")
         entry["failure_groups"] = failure_groups(matrix_run["results"])
+        entry.update(reproduce_entry(matrix_run, entry["failure_groups"]))
     return entry
+
+
+def reproduce_entry(run, groups):
+    if not groups or not run.get("run_metadata"):
+        return {}
+    found = reproduce.command(run["run_metadata"], run["release"], run["results"], groups[0])
+    return {"reproduce": {"command": found, "group": groups[0], "checked": reproduce.CHECKED}} if found else {}
+
+
+def reproduce_html(client, snap):
+    rows = (client_runs(client, snap) or {}).get("runs") or []
+    found = next((r for r in rows if r.get("reproduce")), None)
+    if found is None:
+        return ""
+    group = found["reproduce"]["group"]
+    what = f'{"EIP-" + group["eip"] + " " if group.get("eip") else ""}{group["test"]}'
+    return (f'<section id="reproduce"><h2>Reproduce <span class="muted small">{E(sim_label(found["simulator"]))} failures of {E(what)}, '
+            f'in a <a href="https://github.com/ethereum/hive">hive</a> checkout</span></h2><div class="cmd"><code>{E(found["reproduce"]["command"])}</code></div>'
+            f'<p class="muted small">{E(checked_text(found["reproduce"]["checked"]))}</p></section>')
+
+
+def checked_text(checked):
+    return f'A real hive run on {checked["date"]} checked a command of this form for {config.CLIENT_LABEL[checked["client"]]} only.'
+
+
+def sim_label(simulator):
+    return simulator.rpartition("/")[2]
 
 
 def client_runs(client, snap):

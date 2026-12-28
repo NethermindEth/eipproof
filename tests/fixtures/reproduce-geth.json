@@ -1,0 +1,58 @@
+{
+ "release": "tests-hegota-devnet@v1.0.0",
+ "results": {
+  "tests/amsterdam/eip2780_reduce_intrinsic_tx_gas/test_authorization_charges.py::test_account_write_authority_is_recipient[fork_Bogota-blockchain_test_engine_from_state_test-non-zero_value]": true,
+  "tests/amsterdam/eip2780_reduce_intrinsic_tx_gas/test_authorization_charges.py::test_account_write_authority_is_recipient[fork_Bogota-blockchain_test_engine_from_state_test-zero_value]": true,
+  "tests/amsterdam/eip2780_reduce_intrinsic_tx_gas/test_authorization_charges.py::test_account_write_authority_is_sender[fork_Bogota-blockchain_test_engine_from_state_test]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-blob_count_above_max]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-frame_count_above_max]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-frame_count_at_max]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-invalid_blob_hash_version]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-max_fee_above_128_bits]": false,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-max_fee_overflow]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-no_frames]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-nonce_keys_key_out_of_range]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-nonce_keys_two_keys]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-nonce_keys_zero_key]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-nonce_overflow]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-priority_fee_above_128_bits]": false,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-priority_fee_at_max]": true,
+  "tests/bogota/eip8141_frame_transactions/test_static_validity.py::test_invalid_tx_fields[fork_Bogota-blockchain_test_engine_from_state_test-priority_fee_overflow]": true
+ },
+ "run_metadata": {
+  "clientConfig": {
+   "content": {
+    "clients": [
+     {
+      "build_args": {
+       "baseimage": "docker.ethquokkaops.io/dh/ethpandaops/geth",
+       "tag": "hegota-devnet-1-linux-amd64"
+      },
+      "client": "go-ethereum",
+      "nametag": "default"
+     }
+    ]
+   },
+   "filePath": "client-config.yaml"
+  },
+  "hiveCommand": [
+   "./hive",
+   "--sim",
+   "ethereum/eels/consume-engine",
+   "--client",
+   "go-ethereum",
+   "--results-root",
+   "results",
+   "--client-file=client-config.yaml",
+   "--client.checktimelimit=300s",
+   "--docker.buildoutput",
+   "--sim.parallelism=6",
+   "--sim.limit=.*fork_(AmsterdamToBogotaAtTime15k|Bogota).*",
+   "--sim.limit.exact=false",
+   "--sim.loglevel=3",
+   "--sim.parallelism=8"
+  ]
+ },
+ "verified_command": "echo '[{\"build_args\": {\"baseimage\": \"docker.ethquokkaops.io/dh/ethpandaops/geth\", \"tag\": \"hegota-devnet-1-linux-amd64\"}, \"client\": \"go-ethereum\", \"nametag\": \"default\"}]' > client-config.yaml && ./hive --sim=ethereum/eels/consume-engine --client=go-ethereum --client.checktimelimit=300s --client-file=client-config.yaml --sim.buildarg=tag=hegota-devnet-v1.0.0 '--sim.limit=.*tests/bogota/eip8141_frame_transactions/test_static_validity.*::test_invalid_tx_fields\\[.*fork_(AmsterdamToBogotaAtTime15k|Bogota).*' --sim.parallelism=1",
+ "verified_run": "tests=14 failed=2"
+}

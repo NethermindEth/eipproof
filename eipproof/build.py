@@ -352,6 +352,7 @@ def collect_runs(listing, out_dir, log):
             "raw_url": f"{config.HIVE}/results/{row['fileName']}",
             "cases_hash": ids_hash, "bitmap": base64.b64encode(bits).decode(),
             "eips": per_eip, "client_wide_failures": client_wide, "results": results,
+            "run_metadata": {k: doc["runMetadata"].get(k) for k in ("hiveCommand", "clientConfig")},
         }
         del doc
         log(f"run   {client}: {version[:48]} {release} {row['ntests']} cases {row['fails']} fails")
