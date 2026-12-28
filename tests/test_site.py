@@ -109,14 +109,16 @@ def test_smoke_rejects_missing_banner_and_bad_schema(tmp_path, live_site):
     shutil.copytree(live_site, site)
     status = json.loads((site / "api" / "status.json").read_text())
     (site / "api" / "status.json").write_text(json.dumps({**status, "source": "snapshot"}))
-    doc = json.loads((site / "api" / "eip" / "7906.json").read_text())
+    eip = smoke.probe_eip(local_get(site))
+    doc = json.loads((site / "api" / "eip" / f"{eip}.json").read_text())
     doc["cells"] = [c for c in doc["cells"] if c["client"] != "nethermind"]
     del doc["fork"]
-    (site / "api" / "eip" / "7906.json").write_text(json.dumps(doc))
+    (site / "api" / "eip" / f"{eip}.json").write_text(json.dumps(doc))
     errs = smoke.check(local_get(site))
+    assert eip == "8141"
     assert "index.html: fallback banner missing for source 'snapshot'" in errs
-    assert "api/eip/7906.json: missing ['fork']" in errs
-    assert "api/eip/7906.json: no 7906 x nethermind cell" in errs
+    assert "api/eip/8141.json: missing ['fork']" in errs
+    assert "api/eip/8141.json: no 8141 x nethermind cell" in errs
 
 
 def test_smoke_rejects_cell_count_out_of_range(tmp_path, live_site):
@@ -128,6 +130,24 @@ def test_smoke_rejects_cell_count_out_of_range(tmp_path, live_site):
     errs = smoke.check(local_get(site))
     assert "cells: 15 not in [20, 200]" in errs
     assert "cells: status says 40, client JSON has 15" in errs
+
+
+def test_status_json_publishes_source_problems_and_old_snapshots_have_none(live_site):
+    assert json.loads((live_site / "api" / "status.json").read_text())["source_problems"] == []
+    snap = build.load_snapshot(SNAP)
+    probs = [{"source": "hive", "problem": "group https://hive.ethpandaops.io/hegota is not listed", "url": "https://hive.ethpandaops.io/discovery.json"}]
+    assert health.status_doc({**snap, "source_problems": probs}, 40, 0, "c0ffee")["source_problems"] == probs
+    assert build.content_key({**snap, "source_problems": probs}) == build.content_key(snap)
+
+
+def test_smoke_passes_on_a_release_without_7906(tmp_path):
+    snap = build.load_snapshot(SNAP)
+    snap["source"] = "live"
+    del snap["eips"]["7906"]
+    cells, _ = cli.write_site(snap, str(tmp_path))
+    (tmp_path / "api" / "status.json").write_text(json.dumps(health.status_doc(snap, len(cells), 0, "c0ffee")))
+    assert not (tmp_path / "eip-7906.html").exists()
+    assert smoke.check(local_get(tmp_path), "c0ffee") == []
 
 
 def test_live_failures_count_in_a_row():

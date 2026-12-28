@@ -1511,7 +1511,7 @@ def releases_doc(snap):
              "runs": {c: [r for r in runs if r["release"] == rel["tag"] and r["client"] == c] for c in config.CLIENTS}}
             for rel in snap.get("releases") or []]
     return {"fork": config.FORK, "snapshot": snap["taken_at"], "source": snap.get("source", "live"), "newest_release": snap["newest_release"],
-            "simulator": config.SIMULATOR, "hive": config.HIVE, "releases": rows, "other_runs": [r for r in runs if r["release"] not in known]}
+            "simulator": config.SIMULATOR, "hive": snap["listing_url"].rsplit("/", 1)[0], "releases": rows, "other_runs": [r for r in runs if r["release"] not in known]}
 
 
 def release_cell(runs):
@@ -1542,7 +1542,7 @@ def releases_html(snap):
                            for r in doc["other_runs"]) + "</div>")
     if not doc["releases"]:
         return titlebar("Test releases", "", "api/releases.json") + '<p class="muted">this snapshot has no release list</p>'
-    return (titlebar("Test releases", f'<span class="muted">each {E(config.RELEASE_PREFIX)}* release and the {E(config.SIMULATOR)} runs that used it in hive</span>', "api/releases.json")
+    return (titlebar("Test releases", f'<span class="muted">each {E(" or ".join(p + "*" for p in config.RELEASE_PREFIXES))} release and the {E(config.SIMULATOR)} runs that used it in hive</span>', "api/releases.json")
             + f'<p class="muted">a cell shows the newest run of that client on that release; "in matrix" marks the run the matrix uses</p>'
             f'<div class="wrap"><table class="m list">{head}{"".join(rows)}</table></div>{other}')
 

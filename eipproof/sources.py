@@ -13,15 +13,28 @@ def git(repo, *args):
     return subprocess.run(["git", f"--git-dir={repo}", *args], check=True, capture_output=True, text=True).stdout
 
 
-def ensure_repo(name, slug, refspec):
+def ensure_repo(name, slug, *refspecs):
     path = os.path.join(CACHE, name)
     if not os.path.isdir(path):
         subprocess.run(["git", "init", "--quiet", "--bare", path], check=True)
         git(path, "config", "remote.origin.url", f"{config.GITHUB}/{slug}.git")
         git(path, "config", "remote.origin.promisor", "true")
         git(path, "config", "remote.origin.partialclonefilter", "blob:none")
-    git(path, "fetch", "--quiet", "--force", "--filter=blob:none", f"{config.GITHUB}/{slug}.git", refspec)
+    git(path, "fetch", "--quiet", "--force", "--filter=blob:none", f"{config.GITHUB}/{slug}.git", *refspecs)
     return path
+
+
+def release_tags(repo):
+    return git(repo, "tag", "--list", *(f"{p}*" for p in config.RELEASE_PREFIXES)).split()
+
+
+def tag_refspecs(prefixes):
+    return [f"+refs/tags/{p}*:refs/tags/{p}*" for p in prefixes]
+
+
+def remote_tags(slug):
+    out = subprocess.run(["git", "ls-remote", "--tags", "--refs", f"{config.GITHUB}/{slug}.git"], check=True, capture_output=True, text=True).stdout
+    return [line.split("refs/tags/", 1)[1] for line in out.splitlines() if "refs/tags/" in line]
 
 
 def http_get(url, byte_range=None):

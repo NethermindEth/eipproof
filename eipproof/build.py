@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
-from . import codepr, config, diverge, handoff, impact, index, sources
+from . import codepr, config, diverge, handoff, impact, index, sources, upstream
 
 
 def spec_revisions(eips_repo, eip):
@@ -25,7 +25,7 @@ def spec_revisions(eips_repo, eip):
 
 
 def eels_test_dirs(eels_repo, tag):
-    names = sources.git(eels_repo, "ls-tree", "--name-only", f"{tag}:{config.TEST_ROOT}").split()
+    names = [n.rsplit("/", 1)[-1] for n in sources.git(eels_repo, "ls-tree", "--name-only", tag, f"{config.TEST_ROOT}/").split()]
     return {n[3:].split("_", 1)[0]: f"{config.TEST_ROOT}/{n}" for n in names if n.startswith("eip")}
 
 
@@ -56,7 +56,7 @@ def shipped_pin(eels_repo, tag, spec, eip):
 
 def release_pins(eels_repo, eip, revs):
     out = {}
-    for t in sorted(sources.git(eels_repo, "tag", "--list", f"{config.RELEASE_PREFIX}*").split(), key=index.release_key):
+    for t in sorted(sources.release_tags(eels_repo), key=index.release_key):
         try:
             test_dir = eels_test_dirs(eels_repo, t).get(eip)
         except Exception:
@@ -223,13 +223,16 @@ def collect_runs(listing, out_dir, log):
 
 def snapshot(out_dir, log=print):
     eips_repo = sources.ensure_repo("EIPs.git", config.EIPS_REPO, f"+refs/heads/{config.EIPS_BRANCH}:refs/heads/{config.EIPS_BRANCH}")
-    eels_repo = sources.ensure_repo("execution-specs.git", config.EELS_REPO, f"+refs/tags/{config.RELEASE_PREFIX}*:refs/tags/{config.RELEASE_PREFIX}*")
-    tags = sources.git(eels_repo, "tag", "--list", f"{config.RELEASE_PREFIX}*").split()
+    eels_repo = sources.ensure_repo("execution-specs.git", config.EELS_REPO, *sources.tag_refspecs(config.RELEASE_PREFIXES))
+    tags = sources.release_tags(eels_repo)
     tag = index.newest_release(tags)
     log(f"eels  newest release {tag}")
     specs = collect_specs(eips_repo, eels_repo, tag, log)
     listing = sources.hive_listing()
     log(f"hive  listing.jsonl {len(listing)} rows")
+    problems = upstream.collect(eels_repo, tag, specs["tag_date"], eels_test_dirs(eels_repo, tag), listing)
+    for p in problems:
+        log(f"::warning title=source {p['source']}::{p['problem']} ({p['url']})")
     runs = collect_runs(listing, out_dir, log)
     history = hive_runs(listing)
     log(f"hive  {len(history)} {config.SIMULATOR} runs, {sum(1 for h in history if not h['release'])} without a known release")
@@ -249,7 +252,7 @@ def snapshot(out_dir, log=print):
         "listing_url": f"{config.HIVE}/listing.jsonl", "listing_rows": len(listing),
         "meta": {"eip": config.META_EIP, "name": config.META_NAME, "url": f"{config.GITHUB}/{config.EIPS_REPO}/blob/{config.EIPS_BRANCH}/EIPS/eip-{config.META_EIP}.md"},
         "eips": specs["eips"], "runs": runs, "divergence": divergence, "linked_prs": linked, "pr_impact": pr_impact,
-        "code_status": code_status,
+        "code_status": code_status, "source_problems": problems,
     }
 
 
@@ -282,7 +285,7 @@ def permalink(taken_at):
 
 
 def content_key(snap):
-    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status")}
+    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems")}
     if snap.get("divergence"):
         out["divergence"] = diverge.content(snap["divergence"])
     return out
