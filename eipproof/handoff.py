@@ -1,5 +1,4 @@
 import re
-import time
 from datetime import datetime, timedelta, timezone
 
 from . import config, diverge, sources
@@ -23,15 +22,7 @@ def pr_row(pull):
 
 
 def fetch(path):
-    err = None
-    for i in range(TRIES):
-        try:
-            return sources.gh_api(path)
-        except Exception as e:
-            err = e
-            if i + 1 < TRIES:
-                time.sleep(BACKOFF * (i + 1))
-    raise err
+    return sources.retried(lambda: sources.gh_api(path), TRIES, BACKOFF)
 
 
 def list_prs(repo, state, since=None):

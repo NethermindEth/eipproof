@@ -58,12 +58,13 @@ make venv        # install the pinned dependencies into .venv
 
 Data sources, all public: `ethereum/EIPs`, `ethereum/execution-specs` release tags, `https://hive.ethpandaops.io/hegota` and `https://hive.ethpandaops.io/glamsterdam-quick`.
 
-When upstream renames a fork's release line, append the new prefix to that fork's `RELEASE_PREFIXES` in `eipproof/config.py`; keep the old ones, in order from oldest to newest, so old snapshots still render. When the hive group moves, set `HIVE` to the new group. Each build checks its sources and lists what looks wrong in `source_problems` of `api/status.json` and as a warning in the run: a hive group missing from `discovery.json`, no recent run, a new unconfigured `tests-*-devnet@` line with the fork's tests, or a release without test dirs.
+When upstream renames a fork's release line, append the new prefix to that fork's `RELEASE_PREFIXES` in `eipproof/config.py`; keep the old ones, in order from oldest to newest, so old snapshots still render. When the hive group moves, set `HIVE` to the new group. Each build checks its sources and lists what looks wrong in `source_problems` of `api/status.json` and as a warning in the run: a hive group missing from `discovery.json`, no recent run, a new unconfigured `tests-*-devnet@` line with the fork's tests, or a release without test dirs. Network reads of these checks are retried briefly; a check that still cannot run is listed apart in `source_checks_skipped` of `api/status.json` and as its own warning, not as a source problem.
 
 ## CI and deploy
 
 - `ci` runs on every PR and on `main`: tests, an offline build, `make check` and the smoke check on the built site. `main` is protected: changes land through a PR with a green `test` check on an up-to-date branch.
 - `pages` deploys only after `ci` passes on the same commit of `main`, and every hour after `make test`.
+- If only the list of open `ethereum/EIPs` PRs cannot be read, the live build goes on: pending spec PRs come from the newest previous snapshot, or none if there is no snapshot, and `source_problems` says so.
 - If the live build fails, the site is built from the committed snapshot. Every page then shows "data from snapshot <date>", `api/status.json` has `"source": "snapshot"`, and the run has a warning. After 3 failures in a row the run opens or updates the issue "pages: live build falls back to snapshot"; the next live build closes it.
 - After each deploy, `python -m eipproof.smoke <url> <sha>` checks the live pages and JSON, and fails the run if they are wrong.
 - Run `pages` by hand with `force_fallback` to test the snapshot path.

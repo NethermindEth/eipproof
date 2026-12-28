@@ -1,4 +1,5 @@
 import base64
+import glob
 import gzip
 import hashlib
 import json
@@ -101,12 +102,37 @@ def pending_prs(eip, open_prs):
     return out
 
 
-def collect_specs(eips_repo, eels_repo, tag, log):
+def previous_pending(snap_dir):
+    snaps = sorted(glob.glob(os.path.join(snap_dir, "*.json")))
+    if not snaps:
+        return None
+    with open(snaps[-1]) as f:
+        snap = json.load(f)
+    return {eip: info.get("pending") or [] for eip, info in snap.get("eips", {}).items()}
+
+
+def open_spec_prs(snap_dir, log):
+    try:
+        return handoff.list_prs(config.EIPS_REPO, "open")[0], None, []
+    except Exception as e:
+        detail = sources.failure_text(e)
+        log(f"::warning title=open spec PRs::{config.EIPS_REPO}: {detail}")
+        fallback = previous_pending(snap_dir)
+        reused = "pending PRs reused from the previous snapshot" if fallback is not None else "no pending PRs shown"
+        return None, fallback or {}, [upstream.problem("eips", f"open PR list could not be read ({detail}); {reused}",
+                                                       f"{config.GITHUB}/{config.EIPS_REPO}/pulls")]
+
+
+def collect_specs(eips_repo, eels_repo, tag, log, snap_dir):
     tag_commit = sources.git(eels_repo, "rev-list", "-n1", tag).strip()
     tag_date = sources.git(eels_repo, "show", "-s", "--format=%cI", tag_commit).strip()
     dirs = eels_test_dirs(eels_repo, tag)
     stages = index.meta_stages(sources.git(eips_repo, "show", f"{config.EIPS_BRANCH}:EIPS/eip-{config.META_EIP}.md"))
-    open_prs, _ = handoff.list_prs(config.EIPS_REPO, "open")
+    open_prs, earlier_pending, overlay_problems = open_spec_prs(snap_dir, log)
+
+    def pending(eip):
+        return pending_prs(eip, open_prs) if open_prs is not None else earlier_pending.get(eip, [])
+
     eips = {}
     wanted = sorted(set(index.listed_eips(stages)) | set(dirs), key=int)
     for eip in wanted:
@@ -122,7 +148,7 @@ def collect_specs(eips_repo, eels_repo, tag, log):
                 "eip": eip, "path": path, "test_dir": None, "checked": f"{config.TEST_ROOT}/eip{eip}_*",
                 "head": head["commit"], "head_blob": head["blob"], "head_date": head["date"],
                 "revisions": [{k: r[k] for k in ("commit", "date", "subject", "blob")} for r in revs[-12:]],
-                "pin": None, "deltas": [], "pending": pending_prs(eip, open_prs),
+                "pin": None, "deltas": [], "pending": pending(eip),
                 "title": front.get("title"), "status": front.get("status"), "category": front.get("category"), "stage": stages.get(eip, []),
             }
             log(f"spec  EIP-{eip}: no tests under {config.TEST_ROOT} at {tag}")
@@ -146,11 +172,11 @@ def collect_specs(eips_repo, eels_repo, tag, log):
             "deltas": deltas,
             "release_pins": (rp := release_pins(eels_repo, eip, revs)),
             "pin_history": pin_history(eels_repo, tag, test_dir, eip, rp, revs),
-            "pending": pending_prs(eip, open_prs),
+            "pending": pending(eip),
             "title": front.get("title"), "status": front.get("status"), "category": front.get("category"), "stage": stages.get(eip, []),
         }
         log(f"spec  EIP-{eip}: pin {pin['blob'][:8]} -> {pin['commit'][:8] if pin['commit'] else '?'}  head {head['commit'][:8]}  deltas {len(deltas)}  pending {len(eips[eip]['pending'])}")
-    return {"tag": tag, "tag_commit": tag_commit, "tag_date": tag_date, "eips": eips}
+    return {"tag": tag, "tag_commit": tag_commit, "tag_date": tag_date, "eips": eips, "source_problems": overlay_problems}
 
 
 def release_url(tag):
@@ -227,12 +253,15 @@ def snapshot(out_dir, log=print):
     tags = sources.release_tags(eels_repo)
     tag = index.newest_release(tags)
     log(f"eels  newest release {tag}")
-    specs = collect_specs(eips_repo, eels_repo, tag, log)
+    specs = collect_specs(eips_repo, eels_repo, tag, log, out_dir)
     listing = sources.hive_listing()
     log(f"hive  listing.jsonl {len(listing)} rows")
-    problems = upstream.collect(eels_repo, tag, specs["tag_date"], eels_test_dirs(eels_repo, tag), listing)
+    checks = upstream.collect(eels_repo, tag, specs["tag_date"], eels_test_dirs(eels_repo, tag), listing)
+    problems = specs["source_problems"] + checks["source_problems"]
     for p in problems:
         log(f"::warning title=source {p['source']}::{p['problem']} ({p['url']})")
+    for skipped in checks["source_checks_skipped"]:
+        log(f"::warning title=source check skipped {skipped['source']}::{skipped['problem']} ({skipped['url']})")
     runs = collect_runs(listing, out_dir, log)
     history = hive_runs(listing)
     log(f"hive  {len(history)} {config.SIMULATOR} runs, {sum(1 for h in history if not h['release'])} without a known release")
@@ -252,7 +281,7 @@ def snapshot(out_dir, log=print):
         "listing_url": f"{config.HIVE}/listing.jsonl", "listing_rows": len(listing),
         "meta": {"eip": config.META_EIP, "name": config.META_NAME, "url": f"{config.GITHUB}/{config.EIPS_REPO}/blob/{config.EIPS_BRANCH}/EIPS/eip-{config.META_EIP}.md"},
         "eips": specs["eips"], "runs": runs, "divergence": divergence, "linked_prs": linked, "pr_impact": pr_impact,
-        "code_status": code_status, "source_problems": problems,
+        "code_status": code_status, "source_problems": problems, "source_checks_skipped": checks["source_checks_skipped"],
     }
 
 
@@ -285,7 +314,7 @@ def permalink(taken_at):
 
 
 def content_key(snap):
-    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems")}
+    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems", "source_checks_skipped")}
     if snap.get("divergence"):
         out["divergence"] = diverge.content(snap["divergence"])
     return out

@@ -1,4 +1,5 @@
 import json
+import subprocess
 from datetime import datetime, timezone
 
 from eipproof import config, sources, upstream
@@ -98,14 +99,15 @@ def test_release_without_test_dirs_is_a_problem():
 
 
 def test_healthy_sources_give_no_problems(monkeypatch):
-    monkeypatch.setattr(sources, "http_get", lambda url: json.dumps(DISCOVERY).encode())
+    monkeypatch.setattr(sources, "http_get", lambda url, timeout: json.dumps(DISCOVERY).encode())
     monkeypatch.setattr(upstream, "tag_lines", lambda repo: {"tests-heze-devnet@": HEZE})
     dirs = {"8141": "tests/bogota/eip8141_frame_transactions"}
-    assert upstream.collect("repo", NEWEST, NEWEST_DATE, dirs, listing("2026-12-28T17:45:39Z"), NOW) == []
+    assert upstream.collect("repo", NEWEST, NEWEST_DATE, dirs, listing("2026-12-28T17:45:39Z"), NOW) == \
+        {"source_problems": [], "source_checks_skipped": []}
 
 
-def test_a_check_that_cannot_run_is_a_problem_and_the_others_still_run(monkeypatch):
-    def offline(url):
+def test_a_check_that_cannot_run_is_skipped_not_a_problem_and_the_others_still_run(monkeypatch):
+    def offline(url, timeout):
         raise OSError("network is unreachable")
 
     def no_git(repo):
@@ -113,11 +115,47 @@ def test_a_check_that_cannot_run_is_a_problem_and_the_others_still_run(monkeypat
 
     monkeypatch.setattr(sources, "http_get", offline)
     monkeypatch.setattr(upstream, "tag_lines", no_git)
-    probs = upstream.collect("repo", NEWEST, NEWEST_DATE, {}, [{"start": "2026-12-28T00:00:00Z"}], NOW)
-    assert probs == [
+    monkeypatch.setattr(sources.time, "sleep", lambda seconds: None)
+    found = upstream.collect("repo", NEWEST, NEWEST_DATE, {}, [{"start": "2026-12-28T00:00:00Z"}], NOW)
+    assert found["source_problems"] == [
+        {"source": "eels", "problem": f"{NEWEST} has no eip* test dirs under tests/bogota",
+         "url": "https://github.com/ethereum/execution-specs/tree/tests-hegota-devnet%40v1.0.0/tests/bogota"}]
+    assert found["source_checks_skipped"] == [
         {"source": "hive", "problem": "check could not run: OSError: network is unreachable", "url": upstream.DISCOVERY},
         {"source": "hive", "problem": "check could not run: KeyError: 'name'", "url": f"{config.HIVE}/listing.jsonl"},
         {"source": "eels", "problem": "check could not run: RuntimeError: git ls-remote failed", "url": "https://github.com/ethereum/execution-specs/tags"},
-        {"source": "eels", "problem": f"{NEWEST} has no eip* test dirs under tests/bogota",
-         "url": "https://github.com/ethereum/execution-specs/tree/tests-hegota-devnet%40v1.0.0/tests/bogota"},
     ]
+
+
+def test_check_reads_retry_a_transient_failure(monkeypatch):
+    attempts = {"discovery": 0, "tags": 0}
+    waits = []
+
+    def flaky_discovery(url, timeout):
+        attempts["discovery"] += 1
+        if attempts["discovery"] == 1:
+            raise TimeoutError("timed out")
+        return json.dumps([g for g in DISCOVERY if g["name"] != "hegota"]).encode()
+
+    def flaky_tags(repo):
+        attempts["tags"] += 1
+        if attempts["tags"] < 3:
+            raise RuntimeError("git ls-remote failed")
+        return {}
+
+    monkeypatch.setattr(sources, "http_get", flaky_discovery)
+    monkeypatch.setattr(upstream, "tag_lines", flaky_tags)
+    monkeypatch.setattr(sources.time, "sleep", waits.append)
+    dirs = {"8141": "tests/bogota/eip8141_frame_transactions"}
+    found = upstream.collect("repo", NEWEST, NEWEST_DATE, dirs, listing("2026-12-28T17:45:39Z"), NOW)
+    assert found["source_checks_skipped"] == []
+    assert [p["url"] for p in found["source_problems"]] == [upstream.DISCOVERY]
+    assert attempts == {"discovery": 2, "tags": 3}
+    worst_case = upstream.CHECK_TRIES * upstream.DISCOVERY_TIMEOUT + sum(upstream.CHECK_BACKOFF * (i + 1) for i in range(upstream.CHECK_TRIES - 1))
+    assert max(waits) <= upstream.CHECK_BACKOFF * (upstream.CHECK_TRIES - 1) and worst_case < 60
+
+
+def test_a_skipped_check_hides_no_secret_from_gh_stderr(monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "s3cr3t-value")
+    error = subprocess.CalledProcessError(1, ["gh", "api"], stderr="HTTP 502 for token s3cr3t-value and ghp_abcDEF123\n")
+    assert sources.failure_text(error) == "CalledProcessError: HTTP 502 for token *** and ***"

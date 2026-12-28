@@ -140,6 +140,15 @@ def test_status_json_publishes_source_problems_and_old_snapshots_have_none(live_
     assert build.content_key({**snap, "source_problems": probs}) == build.content_key(snap)
 
 
+def test_status_json_publishes_skipped_checks_apart_from_source_problems(live_site):
+    assert json.loads((live_site / "api" / "status.json").read_text())["source_checks_skipped"] == []
+    snap = build.load_snapshot(SNAP)
+    skipped = [{"source": "hive", "problem": "check could not run: TimeoutError: timed out", "url": "https://hive.ethpandaops.io/discovery.json"}]
+    doc = health.status_doc({**snap, "source_checks_skipped": skipped}, 40, 0, "c0ffee")
+    assert doc["source_checks_skipped"] == skipped and doc["source_problems"] == []
+    assert build.content_key({**snap, "source_checks_skipped": skipped}) == build.content_key(snap)
+
+
 def test_smoke_passes_on_a_release_without_7906(tmp_path):
     snap = build.load_snapshot(SNAP)
     snap["source"] = "live"

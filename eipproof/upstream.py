@@ -6,6 +6,9 @@ from . import config, index, sources
 
 DISCOVERY = "https://hive.ethpandaops.io/discovery.json"
 STALE_DAYS = 7
+CHECK_TRIES = 3
+CHECK_BACKOFF = 2
+DISCOVERY_TIMEOUT = 15
 DEVNET_LINE = re.compile(r"^tests-[^@]+-devnet@")
 
 
@@ -15,9 +18,17 @@ def problem(source, text, url):
 
 def guarded(source, url, check):
     try:
-        return check()
+        return check(), []
     except Exception as e:
-        return [problem(source, f"check could not run: {type(e).__name__}: {e}", url)]
+        return [], [problem(source, f"check could not run: {sources.failure_text(e)}", url)]
+
+
+def with_retries(read):
+    return sources.retried(read, CHECK_TRIES, CHECK_BACKOFF)
+
+
+def discovery_groups():
+    return json.loads(with_retries(lambda: sources.http_get(DISCOVERY, timeout=DISCOVERY_TIMEOUT)))
 
 
 def tree_url(tag, path):
@@ -93,7 +104,9 @@ def tag_lines(eels_repo):
 
 def collect(eels_repo, tag, tag_date, dirs, listing, now=None):
     now = now or datetime.now(timezone.utc)
-    return (guarded("hive", DISCOVERY, lambda: hive_group_problems(json.loads(sources.http_get(DISCOVERY))))
-            + guarded("hive", f"{config.HIVE}/listing.jsonl", lambda: hive_freshness_problems(listing, now))
-            + guarded("eels", f"{config.GITHUB}/{config.EELS_REPO}/tags", lambda: release_line_problems(tag_lines(eels_repo), tag, tag_date))
-            + guarded("eels", tree_url(tag, config.TEST_ROOT), lambda: test_dir_problems(dirs, tag)))
+    outcomes = [guarded("hive", DISCOVERY, lambda: hive_group_problems(discovery_groups())),
+                guarded("hive", f"{config.HIVE}/listing.jsonl", lambda: hive_freshness_problems(listing, now)),
+                guarded("eels", f"{config.GITHUB}/{config.EELS_REPO}/tags", lambda: release_line_problems(with_retries(lambda: tag_lines(eels_repo)), tag, tag_date)),
+                guarded("eels", tree_url(tag, config.TEST_ROOT), lambda: test_dir_problems(dirs, tag))]
+    return {"source_problems": [p for found, _ in outcomes for p in found],
+            "source_checks_skipped": [s for _, skipped in outcomes for s in skipped]}

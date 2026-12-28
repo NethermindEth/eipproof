@@ -92,7 +92,7 @@ def test_closed_listing_stops_at_the_merge_window(monkeypatch):
 def test_failed_lookup_is_unreachable_not_empty(monkeypatch):
     fake, _ = fake_pulls({config.CLIENT_REPO["besu"]: subprocess.CalledProcessError(1, "gh")})
     monkeypatch.setattr(handoff.sources, "gh_api", fake)
-    monkeypatch.setattr(handoff.time, "sleep", lambda s: None)
+    monkeypatch.setattr(handoff.sources.time, "sleep", lambda s: None)
     out = handoff.collect(["7906"], log=lambda *_: None, now=NOW)
     assert out["besu"]["state"] == "unreachable" and out["besu"]["eips"] == {}
     assert out["reth"]["state"] == "ok"
@@ -198,3 +198,44 @@ def test_feed_shows_open_spec_prs_as_not_counted(site):
     doc = json.loads((out / "api" / "changes.json").read_text())
     assert all(r["commit"] for r in doc["changes"])
     assert any(p["number"] == 12304 for p in doc["pending"])
+
+
+def specs_without_tests(monkeypatch, tmp_path, open_listing):
+    revision = {"commit": "a" * 40, "date": "2026-12-01T00:00:00Z", "subject": "Update EIP-7906", "blob": "b" * 40, "order": 0}
+    monkeypatch.setattr(build.sources, "git", lambda repo, *args: "")
+    monkeypatch.setattr(build, "eels_test_dirs", lambda repo, tag: {})
+    monkeypatch.setattr(build.index, "meta_stages", lambda text: {"7906": [config.TRACKED_STAGES[0]]})
+    monkeypatch.setattr(build, "spec_revisions", lambda repo, eip: (f"EIPS/eip-{eip}.md", [revision]))
+    monkeypatch.setattr(build.handoff, "list_prs", open_listing)
+    logged = []
+    specs = build.collect_specs("eips", "eels", "tests-x@v1", logged.append, str(tmp_path))
+    return specs, logged
+
+
+def failed_open_listing(repo, state):
+    raise subprocess.CalledProcessError(1, ["gh", "api"], stderr="HTTP 502: Bad Gateway token ghp_leaked123")
+
+
+def test_failed_open_spec_pr_list_keeps_the_live_build_with_the_previous_pending(monkeypatch, tmp_path):
+    earlier = [{"number": 12304, "title": "Update EIP-7906", "url": "https://github.com/ethereum/EIPs/pull/12304", "merged": False}]
+    (tmp_path / "2026-11-01.json").write_text(json.dumps({"eips": {"7906": {"pending": []}}}))
+    (tmp_path / "2026-12-20.json").write_text(json.dumps({"eips": {"7906": {"pending": earlier}}}))
+    specs, logged = specs_without_tests(monkeypatch, tmp_path, failed_open_listing)
+    assert specs["eips"]["7906"]["pending"] == earlier
+    assert [(p["source"], p["url"]) for p in specs["source_problems"]] == [("eips", f"https://github.com/{config.EIPS_REPO}/pulls")]
+    assert "HTTP 502: Bad Gateway" in specs["source_problems"][0]["problem"]
+    assert "reused from the previous snapshot" in specs["source_problems"][0]["problem"]
+    assert any("HTTP 502: Bad Gateway token ***" in line for line in logged)
+    assert not any("ghp_leaked123" in line for line in logged + [specs["source_problems"][0]["problem"]])
+
+
+def test_failed_open_spec_pr_list_without_a_previous_snapshot_shows_no_pending(monkeypatch, tmp_path):
+    specs, _ = specs_without_tests(monkeypatch, tmp_path, failed_open_listing)
+    assert specs["eips"]["7906"]["pending"] == []
+    assert "no pending PRs shown" in specs["source_problems"][0]["problem"]
+
+
+def test_readable_open_spec_pr_list_adds_no_source_problem(monkeypatch, tmp_path):
+    monkeypatch.setattr(build.sources, "gh_api", lambda path: [])
+    specs, _ = specs_without_tests(monkeypatch, tmp_path, lambda repo, state: ([pull(1, "Unrelated")], False))
+    assert specs["eips"]["7906"]["pending"] == [] and specs["source_problems"] == []
