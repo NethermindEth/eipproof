@@ -15,6 +15,7 @@ LAST_WEEK = (timedelta(days=5), timedelta(days=9))
 PAGES_RUNS = f"https://github.com/{config.SELF_REPO}/actions/workflows/pages.yml"
 REQUIRED = {"eips": ("fork", "snapshot", "newest_release", "eips"), "changes": ("pending",),
             "status": ("source", "snapshot"), "client": ("cells",)}
+SPEC_PRS_SOURCE = "spec-prs"
 STATE_KEYS = {"snapshot": str, "newest_release": str, "stages": dict, "cells": dict, "behind": dict, "pending": list}
 
 
@@ -74,6 +75,15 @@ def missing_key(api):
 def source_problems(api):
     problems = api["status"].get("source_problems") or []
     return [{"source": str(p["source"]), "problem": str(p["problem"]), "url": str(p["url"])} for p in problems]
+
+
+def spec_prs_problem(api):
+    return next((p for p in source_problems(api) if p["source"] == SPEC_PRS_SOURCE), None)
+
+
+def only_spec_prs_failed(api):
+    problems = source_problems(api)
+    return bool(problems) and all(p["source"] == SPEC_PRS_SOURCE for p in problems)
 
 
 def unavailable_reason(api, now):
@@ -202,6 +212,12 @@ def pending_line(pending):
     return f"*Open spec PRs*: {len(pending)}" + (f" ({parts})" if parts else "") + f" · {link(config.SITE_ROOT + '/changes.html', 'list')}"
 
 
+def open_spec_prs_line(now, spec_prs_failure):
+    if spec_prs_failure:
+        return f'*Open spec PRs*: {link(spec_prs_failure["url"], "the open spec PR list could not be read")}'
+    return pending_line(now["pending"])
+
+
 def since_head(prev, now):
     gap = parse_time(now["snapshot"]) - parse_time(prev["snapshot"])
     if LAST_WEEK[0] <= gap <= LAST_WEEK[1]:
@@ -213,7 +229,7 @@ def release_line(release):
     return release.rpartition("@")[0]
 
 
-def week_lines(prev, now, with_tests=True):
+def week_lines(prev, now, with_tests=True, with_pending=True):
     if prev is None:
         return ["_Week-over-week starts with the next digest._"]
     lines = []
@@ -246,7 +262,7 @@ def week_lines(prev, now, with_tests=True):
         elif a and not b:
             lines.append(f"EIP-{eip} tests caught up with spec")
     old_p, new_p = set(prev["pending"]), set(now["pending"])
-    if old_p != new_p:
+    if with_pending and old_p != new_p:
         lines.append(f"open spec PRs {len(old_p)} → {len(new_p)} (+{len(new_p - old_p)} opened, −{len(old_p - new_p)} merged or closed)")
     head = since_head(prev, now)
     if not lines:
@@ -269,12 +285,13 @@ def unavailable_text(api, now):
 
 def partial_text(api, prev):
     now = state(api)
+    spec_prs_failure = spec_prs_problem(api)
     lines = [f'{title_text(api)} · snapshot {utc(api["eips"]["snapshot"])}',
              ":warning: test results left out, a source failed:"]
     lines += [f'• {link(p["url"], p["source"])}: {escape(p["problem"])}' for p in source_problems(api)]
     lines.append(stage_line(now["stages"]))
-    lines.append(pending_line(now["pending"]))
-    lines += week_lines(prev, now, with_tests=False)
+    lines.append(open_spec_prs_line(now, spec_prs_failure))
+    lines += week_lines(prev, now, with_tests=False, with_pending=spec_prs_failure is None)
     return "\n".join(lines) + "\n"
 
 
@@ -282,10 +299,17 @@ def partial_state(api, prev):
     if prev is None:
         return None
     now = state(api)
-    return {**now, "cells": prev["cells"], "newest_release": prev["newest_release"], "behind": prev["behind"]}
+    carried = {**now, "cells": prev["cells"], "newest_release": prev["newest_release"], "behind": prev["behind"]}
+    return {**carried, "pending": prev["pending"]} if spec_prs_problem(api) else carried
 
 
-def render(api, prev=None):
+def spec_prs_only_state(api, prev):
+    if prev is None:
+        return None
+    return {**state(api), "pending": prev["pending"]}
+
+
+def render(api, prev=None, spec_prs_failure=None):
     now = state(api)
     eips = api["eips"]
     pages = {e["eip"]: e["page"] for e in eips["eips"]}
@@ -296,8 +320,8 @@ def render(api, prev=None):
     lines += client_lines(api, pages)
     lines.append(stale_line(api, eips["newest_release"]))
     lines += behind_lines(api)
-    lines.append(pending_line(now["pending"]))
-    lines += week_lines(prev, now)
+    lines.append(open_spec_prs_line(now, spec_prs_failure))
+    lines += week_lines(prev, now, with_pending=spec_prs_failure is None)
     return "\n".join(lines) + "\n"
 
 
@@ -319,6 +343,8 @@ def digest(api, prev, now):
     kind = mode(api, now)
     if kind == "normal":
         return kind, render(api, prev), state(api)
+    if kind == "partial" and only_spec_prs_failed(api):
+        return kind, render(api, prev, spec_prs_problem(api)), spec_prs_only_state(api, prev)
     if kind == "partial":
         return kind, partial_text(api, prev), partial_state(api, prev)
     return kind, unavailable_text(api, now), None
