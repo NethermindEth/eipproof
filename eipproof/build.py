@@ -4,12 +4,17 @@ import gzip
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from . import codepr, config, diverge, handoff, impact, index, sources, upstream
 
 PENDING_MAX_AGE = timedelta(days=7)
+META_HISTORY = 40
+DEVNET_NOTES = "https://notes.ethereum.org/@ethpandaops"
+NOTES_DEVNET = re.compile(r"targeting \*\*`([a-z0-9]+-devnet-\d+)`\*\*")
+NOTES_TRACKER = re.compile(r"\[test release tracker \(#\d+\)\]\((https://github\.com/ethereum/execution-specs/issues/\d+)\)")
 
 
 def spec_revisions(eips_repo, eip):
@@ -246,6 +251,75 @@ def hive_runs(listing):
     return sorted(out, key=lambda r: (r["start"], r["client"]), reverse=True)
 
 
+def simulator_row_client(row):
+    if row["name"] not in config.SIMULATORS or not row["clients"]:
+        return None
+    client = row["clients"][0].rsplit("_", 1)[0]
+    return client if client in config.CLIENTS else None
+
+
+def newest_simulator_rows(listing):
+    newest = {}
+    for row in listing:
+        client = simulator_row_client(row)
+        key = (client, row["name"])
+        if client and (key not in newest or row["start"] > newest[key]["start"]):
+            newest[key] = row
+    return newest
+
+
+def simulator_runs(listing):
+    newest = newest_simulator_rows(listing)
+    return {client: [{"simulator": sim, "start": row["start"], "end": row.get("end", ""), "ntests": row["ntests"], "fails": row["fails"],
+                      "timeout": bool(row.get("timeout")), "release": run_release(row["simLog"]), "file": row["fileName"], "url": suite_url(row)}
+                     for sim in config.SIMULATORS if (row := newest.get((client, sim)))]
+            for client in config.CLIENTS}
+
+
+def commit_url(commit):
+    return f"{config.GITHUB}/{config.EIPS_REPO}/commit/{commit}"
+
+
+def meta_history(eips_repo):
+    path = f"EIPS/eip-{config.META_EIP}.md"
+    raw = sources.git(eips_repo, "log", config.EIPS_BRANCH, f"-{META_HISTORY}", "--format=%H%x09%cI%x09%s", "--", path)
+    commits = [dict(zip(("commit", "date", "subject"), line.split("\t", 2))) for line in raw.splitlines() if line.count("\t") >= 2]
+    return [(c, index.meta_stages(sources.git(eips_repo, "show", f'{c["commit"]}:{path}'))) for c in commits]
+
+
+def stage_commits(eips_repo):
+    found, history = {}, meta_history(eips_repo)
+    for (commit, stages), (_, older) in zip(history, history[1:]):
+        for eip in set(stages) | set(older):
+            if eip not in found and stages.get(eip) != older.get(eip):
+                found[eip] = {**commit, "url": commit_url(commit["commit"])}
+    return found
+
+
+def confirmed(url):
+    try:
+        sources.http_get(url, timeout=30)
+        return url
+    except Exception:
+        return None
+
+
+def release_notes(tag):
+    body = sources.gh_api(f"repos/{config.EELS_REPO}/releases/tags/{quote(tag, safe='')}").get("body") or ""
+    devnet, tracker = NOTES_DEVNET.search(body), NOTES_TRACKER.search(body)
+    return {"devnet": devnet.group(1) if devnet else None,
+            "devnet_url": confirmed(f"{DEVNET_NOTES}/{devnet.group(1)}") if devnet else None,
+            "tracker_url": confirmed(tracker.group(1)) if tracker else None}
+
+
+def guarded_extra(name, collect, log, empty):
+    try:
+        return collect()
+    except Exception as e:
+        log(f"::warning title={name}::{sources.failure_text(e)}")
+        return empty
+
+
 def collect_runs(listing, out_dir, log):
     runs, cases_dir = {}, os.path.join(out_dir, "cases")
     os.makedirs(cases_dir, exist_ok=True)
@@ -302,6 +376,11 @@ def snapshot(out_dir, log=print, data_dir=None):
     runs = collect_runs(listing, out_dir, log)
     history = hive_runs(listing)
     log(f"hive  {len(history)} {config.SIMULATOR} runs, {sum(1 for h in history if not h['release'])} without a known release")
+    sim_runs = guarded_extra("simulator runs", lambda: simulator_runs(listing), log, None)
+    for eip, commit in guarded_extra("stage commits", lambda: stage_commits(eips_repo), log, {}).items():
+        if eip in specs["eips"]:
+            specs["eips"][eip]["stage_commit"] = commit
+    notes = guarded_extra("release notes", lambda: release_notes(tag), log, None)
     try:
         divergence = diverge.collect(eips_repo, log)
     except Exception as e:
@@ -315,6 +394,7 @@ def snapshot(out_dir, log=print, data_dir=None):
         "taken_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "newest_release": tag, "release_commit": specs["tag_commit"], "release_date": specs["tag_date"],
         "release_url": release_url(tag), "releases": release_list(eels_repo, tags), "hive_runs": history,
+        "simulator_runs": sim_runs, "release_notes": notes,
         "listing_url": f"{config.HIVE}/listing.jsonl", "listing_rows": len(listing),
         "meta": {"eip": config.META_EIP, "name": config.META_NAME, "url": f"{config.GITHUB}/{config.EIPS_REPO}/blob/{config.EIPS_BRANCH}/EIPS/eip-{config.META_EIP}.md"},
         "eips": specs["eips"], "runs": runs, "divergence": divergence, "linked_prs": linked, "pr_impact": pr_impact,
@@ -351,7 +431,7 @@ def permalink(taken_at):
 
 
 def content_key(snap):
-    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems", "source_checks_skipped")}
+    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems", "source_checks_skipped", "simulator_runs")}
     if snap.get("divergence"):
         out["divergence"] = diverge.content(snap["divergence"])
     return out

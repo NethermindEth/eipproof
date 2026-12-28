@@ -1401,7 +1401,7 @@ def site(snap, attestations, out_dir):
         with open(os.path.join(out_dir, client_href(client)), "w") as f:
             f.write(page(f"{config.NAME} · {config.CLIENT_LABEL[client]}", "", client_page_html(client, snap, cells, items), snap))
         write_json(os.path.join(out_dir, "api", "client", f"{client}.json"), snap, [c for c in cells if c["client"] == client],
-                   [it for it in items if client in it["clients"]])
+                   [it for it in items if client in it["clients"]], runs=client_runs(client, snap))
     return cells, items
 
 
@@ -1518,7 +1518,8 @@ def releases_doc(snap):
              "runs": {c: [r for r in runs if r["release"] == rel["tag"] and r["client"] == c] for c in config.CLIENTS}}
             for rel in snap.get("releases") or []]
     return {"fork": config.FORK, "snapshot": snap["taken_at"], "source": snap.get("source", "live"), "newest_release": snap["newest_release"],
-            "simulator": config.SIMULATOR, "hive": snap["listing_url"].rsplit("/", 1)[0], "releases": rows, "other_runs": [r for r in runs if r["release"] not in known]}
+            "simulator": config.SIMULATOR, "hive": snap["listing_url"].rsplit("/", 1)[0], "releases": rows, "other_runs": [r for r in runs if r["release"] not in known],
+            "notes": snap.get("release_notes")}
 
 
 def release_cell(runs):
@@ -1566,22 +1567,58 @@ def history_html(entries):
             f'<div class="card">{"".join(items)}</div>')
 
 
+def spec_commits(info):
+    if not info.get("pin"):
+        return []
+    return [{"commit": d["commit"], "subject": d.get("subject"), "date": d.get("date"),
+             "url": gh(config.EIPS_REPO, "commit", d["commit"])} for d in info["deltas"]]
+
+
 def eips_doc(snap):
     rows = []
     for eip in index.row_order(snap["eips"]):
         info = snap["eips"][eip]
         rows.append({"eip": eip, "title": info.get("title"), "status": info.get("status"), "category": info.get("category"),
                      "stage": info.get("stage") or [], "test_dir": info.get("test_dir"), "checked": info.get("checked"), "head": info.get("head"),
-                     "behind": len(info["deltas"]) if info.get("pin") else None, "eels_todo": eels_item(eip, snap), "page": f'{config.SITE_URL}/{eip_href(eip)}'})
+                     "behind": len(info["deltas"]) if info.get("pin") else None, "eels_todo": eels_item(eip, snap), "page": f'{config.SITE_URL}/{eip_href(eip)}',
+                     "stage_commit": info.get("stage_commit"), "spec_commits": spec_commits(info)})
     return {"fork": config.FORK, "snapshot": snap["taken_at"], "source": snap.get("source", "live"), "newest_release": snap["newest_release"],
             "meta": snap.get("meta"), "eips": rows}
 
 
-def write_json(path, snap, cells, items, spec=None, eels=None):
+def failure_groups(results):
+    counts = {}
+    for test_id, passed in sorted(results.items()):
+        if not passed:
+            key = (index.eip_in_path(test_id), index.test_function(test_id))
+            counts[key] = counts.get(key, 0) + 1
+    return [{"eip": eip, "test": test, "count": n}
+            for (eip, test), n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0][0] or "", kv[0][1]))]
+
+
+def run_entry(row, matrix_run):
+    entry = {**{k: row[k] for k in ("simulator", "release", "start", "end", "ntests", "fails", "file", "url")},
+             "complete": bool(row["ntests"]) and not row.get("timeout") and bool(row.get("end"))}
+    if matrix_run and matrix_run.get("file") == row["file"] and "results" in matrix_run:
+        entry["image"] = matrix_run.get("image")
+        entry["failure_groups"] = failure_groups(matrix_run["results"])
+    return entry
+
+
+def client_runs(client, snap):
+    rows = (snap.get("simulator_runs") or {}).get(client)
+    if rows is None:
+        return None
+    return {"simulators": config.SIMULATORS, "runs": [run_entry(r, snap["runs"].get(client)) for r in rows]}
+
+
+def write_json(path, snap, cells, items, spec=None, eels=None, runs=None):
     doc = {"fork": config.FORK, "snapshot": snap["taken_at"], "source": snap.get("source", "live"), "newest_release": snap["newest_release"], "listing_url": snap["listing_url"],
            "cells": [{"eip": c["eip"], "client": c["client"], "headline": c["headline"], "text": headline_text(c), "why": why(c, snap),
                       "links": {k: v for k, v in c["links"].items() if not k.startswith("_")}} for c in cells],
            "todo": items}
+    if runs is not None:
+        doc.update(runs)
     if spec is not None:
         doc["spec"] = spec
         doc["eels_todo"] = eels

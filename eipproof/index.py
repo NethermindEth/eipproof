@@ -124,6 +124,15 @@ def eip_of(test_id):
     return m.group(1) if m else None
 
 
+def eip_in_path(test_id):
+    m = re.search(r"/eip(\d+)_", test_id.split("::", 1)[0])
+    return m.group(1) if m else None
+
+
+def test_function(test_id):
+    return test_id.split("::", 1)[-1].split("[", 1)[0]
+
+
 def summarize_cases(test_cases):
     results = {}
     for case in test_cases.values():

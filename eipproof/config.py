@@ -1,5 +1,6 @@
 NAME = "eipproof"
 SIMULATOR = "eels/consume-engine"
+SIMULATORS = ["eels/consume-engine", "eels/consume-enginex", "eels/consume-rlp", "eels/consume-wirex"]
 EIPS_REPO = "ethereum/EIPs"
 EELS_REPO = "ethereum/execution-specs"
 EIPS_BRANCH = "master"
