@@ -11,7 +11,6 @@ from urllib.parse import quote, urlencode
 from . import codepr, config, diverge, handoff, impact, index, sources, upstream
 
 PENDING_MAX_AGE = timedelta(days=7)
-META_HISTORY = 40
 DEVNET_NOTES = "https://notes.ethereum.org/@ethpandaops"
 NOTES_DEVNET = re.compile(r"targeting \*\*`([a-z0-9]+-devnet-\d+)`\*\*")
 NOTES_TRACKER = re.compile(r"\[test release tracker \(#\d+\)\]\((https://github\.com/ethereum/execution-specs/issues/\d+)\)")
@@ -282,14 +281,23 @@ def commit_url(commit):
 
 def meta_history(eips_repo):
     path = f"EIPS/eip-{config.META_EIP}.md"
-    raw = sources.git(eips_repo, "log", config.EIPS_BRANCH, f"-{META_HISTORY}", "--format=%H%x09%cI%x09%s", "--", path)
-    commits = [dict(zip(("commit", "date", "subject"), line.split("\t", 2))) for line in raw.splitlines() if line.count("\t") >= 2]
-    return [(c, index.meta_stages(sources.git(eips_repo, "show", f'{c["commit"]}:{path}'))) for c in commits]
+    raw = sources.git(eips_repo, "log", config.EIPS_BRANCH, "--raw", "--no-abbrev", "--diff-merges=first-parent", "--format=%H%x09%cI%x09%s", "--", path)
+    commits = []
+    for line in raw.splitlines():
+        if line.startswith(":") and commits:
+            commits[-1][1] = line.split()[3]
+        elif line.count("\t") >= 2:
+            commits.append([dict(zip(("commit", "date", "subject"), line.split("\t", 2))), None])
+    blobs = sorted({b for _, b in commits if b and b.strip("0")})
+    if blobs:
+        sources.git(eips_repo, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "origin", *blobs)
+    texts = {b: sources.git(eips_repo, "cat-file", "blob", b) for b in blobs}
+    return [(c, index.meta_stages(texts.get(b, ""))) for c, b in commits]
 
 
 def stage_commits(eips_repo):
-    found, history = {}, meta_history(eips_repo)
-    for (commit, stages), (_, older) in zip(history, history[1:]):
+    found, history = {}, [h for h in meta_history(eips_repo) if h[1]]
+    for (commit, stages), (_, older) in zip(history, history[1:] + [(None, {})]):
         for eip in set(stages) | set(older):
             if eip not in found and stages.get(eip) != older.get(eip):
                 found[eip] = {**commit, "url": commit_url(commit["commit"])}
@@ -431,7 +439,9 @@ def permalink(taken_at):
 
 
 def content_key(snap):
-    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems", "source_checks_skipped", "simulator_runs")}
+    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems", "source_checks_skipped", "simulator_runs", "release_notes")}
+    if snap.get("eips"):
+        out["eips"] = {eip: {k: v for k, v in info.items() if k != "stage_commit"} for eip, info in snap["eips"].items()}
     if snap.get("divergence"):
         out["divergence"] = diverge.content(snap["divergence"])
     return out

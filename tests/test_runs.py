@@ -25,18 +25,34 @@ def test_simulator_runs_keep_the_newest_run_of_each_simulator(monkeypatch):
     assert runs["besu"] == [] and "erigon" not in runs
 
 
-def test_stage_commit_is_the_newest_meta_commit_that_moved_the_eip(monkeypatch):
-    texts = {"c3": "## Scheduled\n- EIP-1\n- EIP-2\n", "c2": "## Scheduled\n- EIP-1\n## Considered\n- EIP-2\n", "c1": "## Considered\n- EIP-1\n- EIP-2\n"}
+def fake_meta_git(monkeypatch, texts):
+    calls = []
 
     def git(repo, *args):
+        calls.append(args)
         if args[0] == "log":
-            return "".join(f"{c}\t2026-12-0{c[1]}T00:00:00Z\tUpdate EIP-8081: move {c}\n" for c in ("c3", "c2", "c1"))
-        return texts[args[1].split(":", 1)[0]]
+            return "".join(f"{c}\t2026-12-0{c[1]}T00:00:00Z\tUpdate EIP-8081: move {c}\n\n:100644 100644 {'0' * 40} {c}{'b' * 38} M\tEIPS/eip-8081.md\n"
+                           for c in texts)
+        return texts[args[-1][:2]] if args[0] == "cat-file" else ""
     monkeypatch.setattr(build.sources, "git", git)
+    return calls
+
+
+def test_stage_commit_is_the_newest_meta_commit_that_moved_the_eip(monkeypatch):
+    texts = {"c3": "## Scheduled\n- EIP-1\n- EIP-2\n", "c2": "## Scheduled\n- EIP-1\n## Considered\n- EIP-2\n", "c1": "## Considered\n- EIP-1\n- EIP-2\n- EIP-3\n"}
+    calls = fake_meta_git(monkeypatch, texts)
     found = build.stage_commits("repo")
-    assert {eip: c["commit"] for eip, c in found.items()} == {"1": "c2", "2": "c3"}
+    assert {eip: c["commit"] for eip, c in found.items()} == {"1": "c2", "2": "c3", "3": "c2"}
     assert found["2"]["url"] == f"{config.GITHUB}/{config.EIPS_REPO}/commit/c3"
     assert found["2"]["subject"] == "Update EIP-8081: move c3"
+    assert [a for a in calls if "fetch" in a] == [calls[1]] and calls[1][-3:] == tuple(f"{c}{'b' * 38}" for c in ("c1", "c2", "c3"))
+
+
+def test_stage_commit_skips_meta_versions_without_stages(monkeypatch):
+    texts = {"c4": "## Scheduled\n- EIP-1\n- EIP-2\n", "c3": "Broken heading\n- EIP-1\n- EIP-2\n",
+             "c2": "## Scheduled\n- EIP-1\n## Considered\n- EIP-2\n", "c1": "## Considered\n- EIP-1\n- EIP-2\n"}
+    fake_meta_git(monkeypatch, texts)
+    assert {eip: c["commit"] for eip, c in build.stage_commits("repo").items()} == {"1": "c2", "2": "c4"}
 
 
 def test_release_notes_link_only_confirmed_pages(monkeypatch):
@@ -87,3 +103,14 @@ def test_client_doc_without_simulator_runs_has_no_runs_field(tmp_path):
     cli.write_site(build.load_snapshot(SNAP), str(tmp_path))
     doc = json.loads((tmp_path / "api" / "client" / "reth.json").read_text())
     assert "runs" not in doc and "simulators" not in doc
+
+
+def test_content_key_ignores_release_notes_and_stage_commits():
+    snap = build.load_snapshot(SNAP)
+    eip = next(iter(snap["eips"]))
+    probed = {**snap, "release_notes": {"devnet": "hegota-devnet-1", "devnet_url": None, "tracker_url": None},
+              "eips": {**snap["eips"], eip: {**snap["eips"][eip], "stage_commit": {"commit": "c1"}}}}
+    assert build.content_key(probed) == build.content_key({**snap, "release_notes": None})
+    assert probed["eips"][eip]["stage_commit"] == {"commit": "c1"} and "release_notes" in probed
+    moved = {**snap, "eips": {**snap["eips"], eip: {**snap["eips"][eip], "stage": ["Declined"]}}}
+    assert build.content_key(moved) != build.content_key(snap)
