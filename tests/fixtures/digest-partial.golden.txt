@@ -1,0 +1,8 @@
+*Hegotá weekly* · 2026-12-28 23:04 UTC
+:warning: test results left out, a source failed:
+• <https://hive.ethpandaops.io/|hive>: results page returned HTTP 502
+• <https://github.com/ethereum/execution-specs/releases|EELS>: release list timed out
+*Since 2026-12-21*:
+• EIP-7666 dropped (was Considered)
+• EIP-8483 Considered → Scheduled (<https://github.com/ethereum/EIPs/commit/c4f09a4f00000000000000000000000000000000|EIP-8081 c4f09a4f>)
+<https://nethermindeth.github.io/eipproof/|eipproof> · <https://nethermindeth.github.io/eipproof/changes.html|3 open spec PRs>

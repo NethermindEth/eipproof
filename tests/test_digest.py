@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import re
 import shutil
 from datetime import datetime, timezone
 
@@ -41,9 +42,8 @@ def edit(path, change):
 
 
 def no_test_results(text):
-    for c in config.CLIENTS:
-        assert f"• {config.CLIENT_LABEL[c]}:" not in text
-    for word in ("pass", "fails", "old tests", "Old test release", "Spec newer than tests", "Clients vs", "with tests", "newest tests"):
+    assert not re.search(r"\d+/\d+ failed|\d+ failed of|0 failed", text)
+    for word in ("*Clients*", "Tests behind spec", "Reproduce", "Devnet", "hive images", "New test release", "spec:"):
         assert word not in text
 
 
@@ -56,7 +56,7 @@ def assert_unavailable(api, now=NOW):
     assert lines[0].startswith("*Hegotá weekly*")
     assert "workflows/pages.yml" in lines[-1]
     no_test_results(text)
-    assert "tracked" not in text and "Open spec PRs" not in text and "Since" not in text
+    assert "open spec PR" not in text and "Since" not in text and "reset" not in text
     assert not any(ch.isdigit() for ch in lines[-1].replace("eipproof", ""))
     return text
 
@@ -64,13 +64,10 @@ def assert_unavailable(api, now=NOW):
 def week_before(state):
     prev = copy.deepcopy(state)
     prev["snapshot"] = "2026-10-27T09:00:00Z"
-    prev["newest_release"] = "tests-bogota-devnet@v1.1.1"
     prev["stages"]["8141"] = "Considered"
     prev["stages"]["9999"] = "Considered"
     del prev["stages"]["4758"]
-    prev["cells"]["reth"]["8253"] = "pass"
-    prev["cells"]["besu"]["8141"] = "pass"
-    prev["behind"] = {"7906": prev["behind"]["7906"], "8298": "0123456789abcdef"}
+    prev["behind"] = {"7906": prev["behind"]["7906"]}
     prev["pending"] = prev["pending"][2:] + ["ethereum/EIPs#1", "ethereum/EIPs#2", "ethereum/EIPs#3"]
     return prev
 
@@ -90,27 +87,18 @@ def test_same_input_gives_same_text_and_state():
     assert json.dumps(digest.state(a), sort_keys=True) == json.dumps(digest.state(b), sort_keys=True)
 
 
-def test_unchanged_week_says_so():
+def test_unchanged_week_is_quiet():
     api = digest.load(API)
     prev = digest.state(api)
     prev["snapshot"] = "2026-10-27T23:25:54Z"
-    text = digest.render(api, prev)
-    assert "*Since last week* (2026-10-27): no changes" in text
+    assert digest.render(api, prev).splitlines()[1] == "No changes since 2026-10-27."
 
 
-@pytest.mark.parametrize("prev_snapshot, head", [
-    ("2026-10-29T23:25:54Z", "*Since last week* (2026-10-29)"),
-    ("2026-10-25T23:25:54Z", "*Since last week* (2026-10-25)"),
-    ("2026-10-29T23:25:55Z", "*Since 2026-10-29*"),
-    ("2026-10-25T23:25:53Z", "*Since 2026-10-25*"),
-    ("2026-10-13T23:25:54Z", "*Since 2026-10-13*"),
-    (SNAPSHOT, "*Since 2026-11-03*"),
-])
-def test_heading_says_last_week_only_for_five_to_nine_days(prev_snapshot, head):
+def test_heading_names_the_date_of_the_saved_state():
     api = digest.load(API)
-    prev = digest.state(api)
-    prev["snapshot"] = prev_snapshot
-    assert f"{head}: no changes" in digest.render(api, prev)
+    prev = week_before(digest.state(api))
+    prev["snapshot"] = "2026-10-13T23:25:54Z"
+    assert "*Since 2026-10-13*:" in digest.render(api, prev).splitlines()
 
 
 def test_reads_the_api_over_a_url():
@@ -245,13 +233,10 @@ def test_partial_names_problems_and_leaves_out_test_results(tmp_path):
     assert lines[2] == "• <https://hive.ethpandaops.io/|hive>: results page returned HTTP 502"
     assert lines[3] == "• <https://github.com/ethereum/execution-specs/releases|EELS>: release list timed out"
     no_test_results(text)
-    assert "*EIPs*: 8 tracked: 1 Scheduled, 7 Considered" in text
-    assert "*Open spec PRs*: 21" in text
-    assert "• EIP-8141 Considered → Scheduled" in text
-    assert "• open spec PRs 22 → 21" in text
-    assert "spec moved past tests" not in text and "caught up" not in text and "Reth EIP-8253" not in text
+    assert "• EIP-8141 Considered → Scheduled" in lines
+    assert lines[-1] == "<https://nethermindeth.github.io/eipproof/|eipproof> · <https://nethermindeth.github.io/eipproof/changes.html|21 open spec PRs>"
     now = digest.state(api)
-    assert new_state == {**now, "cells": prev["cells"], "newest_release": prev["newest_release"], "behind": prev["behind"]}
+    assert new_state == {**now, "results": prev["results"], "newest_release": prev["newest_release"], "behind": prev["behind"]}
 
 
 def test_partial_without_prev_writes_no_state(tmp_path, capsys, monkeypatch):
@@ -275,7 +260,7 @@ def test_partial_with_prev_writes_carried_state(tmp_path, capsys, monkeypatch):
     written = json.loads(out.read_text())
     now = digest.state(digest.load(API))
     assert written["stages"] == now["stages"] and written["pending"] == now["pending"] and written["snapshot"] == SNAPSHOT
-    assert written["cells"] == prev_state["cells"]
+    assert written["results"] == prev_state["results"]
     assert written["newest_release"] == prev_state["newest_release"]
     assert written["behind"] == prev_state["behind"]
 
@@ -284,42 +269,42 @@ def test_empty_source_problems_is_normal(tmp_path):
     assert digest.mode(digest.load(str(live_api(tmp_path, {**LIVE, "source_problems": []}))), NOW) == "normal"
 
 
-@pytest.mark.parametrize("content", ["{broken", "[]", json.dumps({"snapshot": SNAPSHOT}), json.dumps({"snapshot": 5})])
-def test_corrupt_prev_is_no_prev(tmp_path, capsys, monkeypatch, content):
+@pytest.mark.parametrize("content, reason", [
+    ("{broken", "the saved state could not be read"),
+    ("[]", "the saved state is from an older digest format"),
+    (json.dumps({"snapshot": SNAPSHOT}), "the saved state is from an older digest format"),
+    (json.dumps({"snapshot": 5}), "the saved state is from an older digest format")])
+def test_corrupt_prev_is_no_prev(tmp_path, capsys, monkeypatch, content, reason):
     monkeypatch.setattr(digest, "clock", lambda: NOW)
     prev = tmp_path / "prev.json"
     prev.write_text(content)
-    assert digest.read_state(str(prev)) is None
+    assert digest.saved_state(str(prev)) == (None, reason)
     cli.main(["digest", "--api", str(live_api(tmp_path)), "--prev", str(prev)])
-    assert capsys.readouterr().out == open(os.path.join(FIXTURES, "digest.golden.txt")).read()
+    expected = open(os.path.join(FIXTURES, "digest.golden.txt")).read().replace(digest.NO_STATE, reason)
+    assert capsys.readouterr().out == expected
 
 
-def test_state_says_it_is_live():
-    assert digest.state(digest.load(API))["source"] == "live"
+def test_state_says_it_is_live_and_new_format():
+    now = digest.state(digest.load(API))
+    assert now["source"] == "live" and now["format"] == digest.FORMAT
 
 
-def test_new_release_line_names_both_tags_and_skips_test_comparison():
+def test_new_release_line_resets_the_comparison():
     api = digest.load(API)
     prev = week_before(digest.state(api))
     prev["newest_release"] = "tests-hegota-devnet@v1.0.0"
     text = digest.render(api, prev)
-    assert "test release line changed: tests-hegota-devnet@v1.0.0 → tests-bogota-devnet@v2.0.0" in text
-    assert "newest tests" not in text
-    week = text.split("*Since last week*", 1)[1]
-    for c in config.CLIENTS:
-        assert f"{config.CLIENT_LABEL[c]} EIP-" not in week
-    assert "spec moved past tests" not in week and "tests caught up with spec" not in week
-    assert "EIP-9999 dropped (was Considered)" in week
-    assert "EIP-8141 Considered →" in week
-    assert "open spec PRs" in week
+    assert "_Comparison reset: the test release line changed from tests-hegota-devnet@v1.0.0 to tests-bogota-devnet@v2.0.0;" in text
+    assert "Since" not in text and "dropped" not in text and "New test release" not in text
 
 
-def test_same_release_line_still_compares_tests():
+def test_same_release_line_reports_the_new_release():
     api = digest.load(API)
-    text = digest.render(api, week_before(digest.state(api)))
-    assert "newest tests v1.1.1 → v2.0.0" in text
-    assert "release line changed" not in text
-    assert "spec moved past tests" in text
+    prev = week_before(digest.state(api))
+    prev["newest_release"] = "tests-bogota-devnet@v1.1.1"
+    text = digest.render(api, prev)
+    assert "(was v1.1.1); client results are compared from the next post" in text
+    assert "reset" not in text
 
 
 @pytest.mark.parametrize("source", [None, "snapshot"])
@@ -335,7 +320,7 @@ def test_prev_state_not_from_live_data_is_no_prev(tmp_path, capsys, monkeypatch,
     assert digest.read_state(str(prev)) is None
     cli.main(["digest", "--api", str(live_api(tmp_path)), "--prev", str(prev)])
     out = capsys.readouterr().out
-    assert out == open(os.path.join(FIXTURES, "digest.golden.txt")).read()
+    assert "_Comparison reset: the saved state was not taken from live data;" in out
     assert "Since" not in out and "added as" not in out and "dropped" not in out
 
 
@@ -347,7 +332,7 @@ def test_live_prev_state_is_read(tmp_path):
 
 SPEC_PRS_URL = "https://github.com/ethereum/EIPs/pulls"
 SPEC_PRS = {"source": "spec-prs", "problem": "pull request list returned HTTP 502", "url": SPEC_PRS_URL}
-UNREADABLE_PRS_LINE = f"*Open spec PRs*: <{SPEC_PRS_URL}|the open spec PR list could not be read>"
+UNREADABLE_PRS_LINE = f"<https://nethermindeth.github.io/eipproof/|eipproof> · <{SPEC_PRS_URL}|open spec PR list could not be read>"
 
 
 def spec_prs_api(tmp_path, problems=(SPEC_PRS,)):
@@ -360,8 +345,7 @@ def test_spec_prs_only_shows_full_text_with_unreadable_pr_line(tmp_path):
     kind, text, new_state = digest.digest(api, prev, NOW)
     assert kind == "partial"
     expected = open(os.path.join(FIXTURES, "digest-week.golden.txt")).read().splitlines()
-    expected = [UNREADABLE_PRS_LINE if line.startswith("*Open spec PRs*") else line
-                for line in expected if not line.startswith("• open spec PRs")]
+    expected = expected[:-1] + [UNREADABLE_PRS_LINE]
     assert text.splitlines() == expected
     assert new_state == {**digest.state(api), "pending": prev["pending"]}
 
@@ -369,8 +353,7 @@ def test_spec_prs_only_shows_full_text_with_unreadable_pr_line(tmp_path):
 def test_spec_prs_only_without_prev_shows_full_text_and_saves_no_state(tmp_path):
     kind, text, new_state = digest.digest(spec_prs_api(tmp_path), None, NOW)
     assert kind == "partial"
-    expected = [UNREADABLE_PRS_LINE if line.startswith("*Open spec PRs*") else line
-                for line in open(os.path.join(FIXTURES, "digest.golden.txt")).read().splitlines()]
+    expected = open(os.path.join(FIXTURES, "digest.golden.txt")).read().splitlines()[:-1] + [UNREADABLE_PRS_LINE]
     assert text.splitlines() == expected
     assert new_state is None
 
@@ -382,7 +365,7 @@ def test_cli_spec_prs_only_writes_partial_mode_and_state(tmp_path, capsys, monke
     prev, out, mode = tmp_path / "prev.json", tmp_path / "state.json", tmp_path / "mode.txt"
     prev.write_text(json.dumps(prev_state))
     cli.main(["digest", "--api", str(api), "--prev", str(prev), "--state-out", str(out), "--mode-out", str(mode)])
-    assert "*Clients vs" in capsys.readouterr().out
+    assert "• EIP-8141 Considered → Scheduled" in capsys.readouterr().out
     assert mode.read_text() == "partial\n"
     assert json.loads(out.read_text()) == {**digest.state(digest.load(API)), "pending": prev_state["pending"]}
 
@@ -395,9 +378,9 @@ def test_spec_prs_with_other_source_hides_tests_and_pr_count(tmp_path):
     no_test_results(text)
     assert f"• <{SPEC_PRS_URL}|spec-prs>: pull request list returned HTTP 502" in text
     assert UNREADABLE_PRS_LINE in text.splitlines()
-    assert "*Open spec PRs*: 21" not in text and "open spec PRs 22 → 21" not in text
+    assert "21 open spec PRs" not in text
     assert "• EIP-8141 Considered → Scheduled" in text
-    assert new_state == {**digest.state(api), "cells": prev["cells"], "newest_release": prev["newest_release"],
+    assert new_state == {**digest.state(api), "results": prev["results"], "newest_release": prev["newest_release"],
                          "behind": prev["behind"], "pending": prev["pending"]}
 
 
@@ -415,3 +398,313 @@ def test_no_problems_matches_golden_through_digest(tmp_path):
     assert kind == "normal"
     assert text == open(os.path.join(FIXTURES, "digest-week.golden.txt")).read()
     assert new_state == digest.state(api)
+
+
+SNAP_LIVE = "2026-12-28T23:04:22Z"
+NOW_LIVE = datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc)
+RELEASE = "tests-hegota-devnet@v1.0.0"
+HIVE = "https://hive.ethpandaops.io/hegota"
+EIPS = "https://github.com/ethereum/EIPs"
+
+
+def hive_run(sim, fails, ntests=41628, release=RELEASE, complete=True, groups=None, image=None):
+    run = {"simulator": f"eels/consume-{sim}", "release": release, "ntests": ntests, "fails": fails, "complete": complete,
+           "start": "2026-12-28T04:48:51Z", "end": "2026-12-28T19:18:33Z" if complete else "",
+           "url": f"{HIVE}/suite.html?suiteid={sim}-{fails}.json&suitename=eels%2Fconsume-{sim}"}
+    if groups is not None:
+        run.update(image=image, failure_groups=[{"eip": e, "test": t, "count": n} for e, t, n in groups])
+    return run
+
+
+def client_doc(client, runs, tag="hegota-devnet-1"):
+    image = f"ethpandaops/{client}:{tag}-linux-amd64"
+    for run in runs:
+        if "failure_groups" in run:
+            run["image"] = image
+    cells = [{"eip": "8141", "client": client, "headline": "pass", "links": {"run": {"image": image, "release": RELEASE}}}]
+    return {"fork": "bogota", "snapshot": SNAP_LIVE, "source": "live", "newest_release": RELEASE, "listing_url": f"{HIVE}/listing.jsonl",
+            "cells": cells, "todo": [], "simulators": config.SIMULATORS, "runs": runs}
+
+
+def clean_runs():
+    return [hive_run("engine", 0, groups=[]), hive_run("enginex", 0), hive_run("rlp", 0, 41579), hive_run("wirex", 0, 82558)]
+
+
+def todo(eip, commits, base):
+    return {"kind": "eels-update", "eip": eip, "behind": len(commits), "changes": commits, "head": commits[-1],
+            "head_date": "2026-12-24T13:36:27Z", "diff_url": f"{EIPS}/compare/{base}...{commits[-1]}"}
+
+
+def eip_row(eip, stage, stage_commit=None, behind=(), subjects=()):
+    row = {"eip": eip, "stage": [stage] if stage else [], "page": f"https://nethermindeth.github.io/eipproof/eip-{eip}.html",
+           "eels_todo": todo(eip, list(behind), "a" * 40) if behind else None,
+           "spec_commits": [{"commit": c, "subject": s, "url": f"{EIPS}/commit/{c}"} for c, s in zip(behind, subjects)]}
+    if stage_commit:
+        row["stage_commit"] = {"commit": stage_commit, "url": f"{EIPS}/commit/{stage_commit}", "subject": "Update EIP-8081: decisions"}
+    return row
+
+
+def live_docs():
+    eips = [eip_row("8141", "Scheduled", "e400af28" + "0" * 32, ["3c628d52" + "0" * 32, "ab15ef23" + "0" * 32],
+                    ["Update EIP-8141: add forward compatibility section", "Update EIP-8141: allow <self> deploy & more"]),
+            eip_row("8483", "Scheduled", "c4f09a4f" + "0" * 32, ["7107043e" + "0" * 32], ["Update EIP-8483: hegota-devnet-2 updates"]),
+            eip_row("7851", "Considered", "aad37d71" + "0" * 32), eip_row("8565", None)]
+    clients = {
+        "nethermind": clean_runs(),
+        "go-ethereum": [hive_run("engine", 2, groups=[("8141", "test_invalid_tx_fields", 2)]), hive_run("enginex", 2),
+                        hive_run("rlp", 0, 41579), hive_run("wirex", 0, 82558)],
+        "reth": [hive_run("engine", 7, groups=[("7928", "test_bal_invalid_ordering", 3), (None, "test_high_gas_price_paris", 1),
+                                               ("1559", "test_invalid_chain_id", 1), ("7928", "test_bal_invalid_tx_order", 1),
+                                               ("7928", "test_bal_invalid_complex_corruption", 1)]),
+                 hive_run("enginex", 7), hive_run("rlp", 6, 41579), hive_run("wirex", 439, 82518)],
+        "ethrex": clean_runs(),
+        "besu": [hive_run("engine", 53, groups=[("4844", "test_fork_transition_excess_blob_gas_post_blob_genesis", 36),
+                                                ("7918", "test_reserve_price_at_transition", 11), ("8565", "test_vouch_reset_around_system_call", 4),
+                                                ("4844", "test_fork_transition_blob_count_above_new_max", 2)]),
+                 hive_run("enginex", 53), hive_run("rlp", 52, 41579), hive_run("wirex", 170, 82558)],
+    }
+    pending = [{"eip": "8141", "number": n, "repo": "ethereum/EIPs", "title": "t", "url": f"{EIPS}/pull/{n}"} for n in (13016, 13055, 13054)]
+    return {
+        "eips.json": {"fork": "bogota", "snapshot": SNAP_LIVE, "source": "live", "newest_release": RELEASE, "eips": eips,
+                      "meta": {"eip": "8081", "name": "Hegotá", "url": f"{EIPS}/blob/master/EIPS/eip-8081.md"}},
+        "changes.json": {"fork": "bogota", "snapshot": SNAP_LIVE, "source": "live", "pending": pending, "changes": []},
+        "status.json": {"fork": "bogota", "snapshot": SNAP_LIVE, "source": "live", "newest_release": RELEASE, "source_problems": []},
+        "releases.json": {"fork": "bogota", "newest_release": RELEASE, "notes": {
+            "devnet": "hegota-devnet-1", "devnet_url": "https://notes.ethereum.org/@ethpandaops/hegota-devnet-1",
+            "tracker_url": "https://github.com/ethereum/execution-specs/issues/4191"}},
+        **{f"client/{c}.json": client_doc(c, runs) for c, runs in clients.items()},
+    }
+
+
+def write_api(tmp_path, change=None):
+    docs = live_docs()
+    if change:
+        change(docs)
+    api = tmp_path / "live-api"
+    for rel, doc in docs.items():
+        (api / rel).parent.mkdir(parents=True, exist_ok=True)
+        (api / rel).write_text(json.dumps(doc))
+    return str(api)
+
+
+def live(tmp_path, change=None):
+    return digest.load(write_api(tmp_path, change))
+
+
+def last_week(api):
+    prev = copy.deepcopy(digest.state(api))
+    prev["snapshot"] = "2026-12-21T23:04:22Z"
+    return prev
+
+
+def busy_prev(api):
+    prev = last_week(api)
+    prev["stages"]["8483"] = "Considered"
+    prev["stages"]["7666"] = "Considered"
+    prev["results"]["reth"]["eels/consume-engine"]["fails"] = 5
+    prev["results"]["besu"]["eels/consume-wirex"]["fails"] = 180
+    prev["behind"]["8141"] = prev["behind"]["8141"][:1]
+    del prev["behind"]["8483"]
+    return prev
+
+
+def run_digest(api, prev, reason=None):
+    kind, text, new_state = digest.digest(api, prev, NOW_LIVE, reason)
+    assert len(text) <= digest.MAX_CHARS
+    return kind, text, new_state
+
+
+def test_busy_week_matches_golden(tmp_path):
+    api = live(tmp_path)
+    kind, text, new_state = run_digest(api, busy_prev(api))
+    assert kind == "normal" and new_state == digest.state(api)
+    golden("digest-busy.golden.txt", text)
+
+
+def test_busy_week_lists_worse_before_better_and_new_spec_commits(tmp_path):
+    api = live(tmp_path)
+    lines = run_digest(api, busy_prev(api))[1].splitlines()
+    worse, better = lines.index("• Reth engine: 5 → 7 failed of 41628"), lines.index("• Besu wirex: 180 → 170 failed of 82558")
+    assert worse < better
+    assert f"• EIP-8141 spec: <{EIPS}/commit/ab15ef23{'0' * 32}|Update EIP-8141: allow &lt;self&gt; deploy &amp; more>" in lines
+    assert not any("forward compatibility" in line for line in lines)
+    assert f"• EIP-8483 Considered → Scheduled (<{EIPS}/commit/c4f09a4f{'0' * 32}|EIP-8081 c4f09a4f>)" in lines
+    assert "• EIP-7666 dropped (was Considered)" in lines
+
+
+def test_quiet_week_matches_golden(tmp_path):
+    api = live(tmp_path)
+    kind, text, _ = run_digest(api, last_week(api))
+    golden("digest-quiet.golden.txt", text)
+    assert text.splitlines() == ["*Hegotá weekly* · 2026-12-28 23:04 UTC", "No changes since 2026-12-21.", "Failing clients: Geth, Reth, Besu"]
+
+
+def test_first_post_without_state_matches_golden(tmp_path):
+    kind, text, new_state = run_digest(live(tmp_path), None, digest.NO_STATE)
+    golden("digest-first.golden.txt", text)
+    assert "_Comparison reset: no saved state from an earlier post; changes are listed from the next post._" in text
+    assert new_state["format"] == digest.FORMAT
+
+
+def test_release_line_change_resets_the_comparison(tmp_path):
+    api = live(tmp_path)
+    prev = busy_prev(api)
+    prev["newest_release"] = "tests-bogota-devnet@v2.0.0"
+    kind, text, _ = run_digest(api, prev)
+    golden("digest-release-line.golden.txt", text)
+    assert "the test release line changed from tests-bogota-devnet@v2.0.0 to tests-hegota-devnet@v1.0.0" in text
+    assert "→" not in text and "Since" not in text
+
+
+def test_hive_group_change_resets_the_comparison(tmp_path):
+    api = live(tmp_path)
+    prev = busy_prev(api)
+    prev["hive"] = "https://hive.ethpandaops.io/bogota"
+    text = run_digest(api, prev)[1]
+    assert "_Comparison reset: the hive group changed from https://hive.ethpandaops.io/bogota to https://hive.ethpandaops.io/hegota;" in text
+
+
+def test_stage_move_alone_is_not_a_quiet_week(tmp_path):
+    api = live(tmp_path)
+    prev = last_week(api)
+    prev["stages"]["8141"] = "Considered"
+    kind, text, _ = run_digest(api, prev)
+    golden("digest-stage-move.golden.txt", text)
+    assert text.splitlines()[2:4] == ["*Since 2026-12-21*:", f"• EIP-8141 Considered → Scheduled (<{EIPS}/commit/e400af28{'0' * 32}|EIP-8081 e400af28>)"]
+
+
+def test_new_release_on_the_same_line_skips_client_comparison(tmp_path):
+    api = live(tmp_path)
+    prev = busy_prev(api)
+    prev["newest_release"] = "tests-hegota-devnet@v0.1.0"
+    for runs in prev["results"].values():
+        for run in runs.values():
+            run["release"] = "tests-hegota-devnet@v0.1.0"
+    text = run_digest(api, prev)[1]
+    assert "• New test release <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0|v1.0.0> (was v0.1.0); client results are compared from the next post" in text
+    assert "Reth engine" not in text and "Besu wirex" not in text
+
+
+def old_release_runs(docs):
+    docs["client/nethermind.json"]["runs"][2] = hive_run("rlp", 0, 38733, release="tests-hegota-devnet@v0.1.0")
+
+
+def test_quiet_week_ignores_a_run_that_moved_to_an_old_release(tmp_path):
+    text = run_digest(live(tmp_path, old_release_runs), last_week(live(tmp_path / "prev")))[1]
+    assert text.splitlines()[1] == "No changes since 2026-12-21."
+
+
+def test_client_on_an_old_release_gets_no_pass_claim(tmp_path):
+    text = run_digest(live(tmp_path, old_release_runs), None, digest.NO_STATE)[1]
+    golden("digest-old-release.golden.txt", text)
+    lines = text.splitlines()
+    block = lines[lines.index("*<https://nethermindeth.github.io/eipproof/client-nethermind.html|Nethermind>*"):]
+    assert block[1:3] == ["• rlp: newest run on v0.1.0", "• 0 failed: engine, enginex, wirex"]
+    assert any(line.endswith(": ethrex") and line.startswith("*0 failed*") for line in lines)
+
+
+def incomplete_runs(docs):
+    docs["client/ethrex.json"]["runs"][3] = hive_run("wirex", 0, 0, complete=False)
+    docs["client/reth.json"]["runs"][2] = hive_run("rlp", 0, 12000, complete=False)
+
+
+def test_incomplete_run_is_no_complete_run(tmp_path):
+    api = live(tmp_path, incomplete_runs)
+    text = run_digest(api, last_week(live(tmp_path / "prev")))[1]
+    golden("digest-incomplete.golden.txt", text)
+    assert "• wirex: no complete run" in text and "• rlp: no complete run" in text
+    assert "*0 failed* in engine, enginex, rlp, wirex: Nethermind\n" in text
+    assert "• Reth rlp: no complete run (was 6/41579 failed)" in text
+
+
+def test_client_is_not_clean_when_another_simulator_fails(tmp_path):
+    def wirex_fails(docs):
+        docs["client/nethermind.json"]["runs"][3] = hive_run("wirex", 4, 41279)
+    text = run_digest(live(tmp_path, wirex_fails), None, digest.NO_STATE)[1]
+    assert "• wirex: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-4.json&suitename=eels%2Fconsume-wirex|4/41279 failed>" in text
+    assert "• failing tests: see the hive run" in text
+    assert "*0 failed* in engine, enginex, rlp, wirex: ethrex\n" in text
+
+
+def test_partial_with_live_data_matches_golden(tmp_path):
+    def problems(docs):
+        docs["status.json"]["source_problems"] = PROBLEMS
+    api = live(tmp_path, problems)
+    prev = busy_prev(live(tmp_path / "prev"))
+    kind, text, new_state = run_digest(api, prev)
+    assert kind == "partial"
+    golden("digest-partial.golden.txt", text)
+    no_test_results(text)
+    assert new_state["results"] == prev["results"] and new_state["behind"] == prev["behind"]
+
+
+def test_unavailable_with_live_data_matches_golden(tmp_path):
+    def fallback(docs):
+        docs["status.json"]["source"] = "snapshot"
+    kind, text, new_state = run_digest(live(tmp_path, fallback), None)
+    assert (kind, new_state) == ("unavailable", None)
+    golden("digest-unavailable.golden.txt", text)
+
+
+def test_missing_new_fields_give_a_shorter_digest(tmp_path):
+    def strip(docs):
+        for rel, doc in docs.items():
+            if rel.startswith("client/"):
+                doc.pop("runs")
+                doc.pop("simulators")
+        for row in docs["eips.json"]["eips"]:
+            row.pop("spec_commits")
+            row.pop("stage_commit", None)
+        del docs["releases.json"]
+    api = live(tmp_path, strip)
+    prev = busy_prev(live(tmp_path / "prev"))
+    kind, text, _ = run_digest(api, prev)
+    assert kind == "normal"
+    assert "_Hive runs missing from the site API: Nethermind, Geth, Reth, ethrex, Besu_" in text
+    assert "0 failed" not in text and "failed of" not in text and "Reproduce" not in text
+    assert "• EIP-8483 Considered → Scheduled\n" in text
+    assert f"• EIP-8141 spec: <{EIPS}/commit/ab15ef23{'0' * 32}|commit ab15ef23>" in text
+    assert "notes.ethereum.org" not in text and "hive images under test: hegota-devnet-1" in text
+    assert len(text) < len(run_digest(live(tmp_path / "full"), prev)[1])
+
+
+def test_devnet_line_names_a_client_with_another_image(tmp_path):
+    def other_tag(docs):
+        docs["client/reth.json"] = client_doc("reth", docs["client/reth.json"]["runs"], tag="hegota-devnet-0")
+    text = run_digest(live(tmp_path, other_tag), None, digest.NO_STATE)[1]
+    assert "*Devnet*: hive images under test: hegota-devnet-1\n• Reth image: hegota-devnet-0\n" in text
+    assert "live" not in text.lower().replace("deliver", "")
+
+
+def test_long_text_is_cut_to_fit_slack(tmp_path):
+    def many(docs):
+        docs["eips.json"]["eips"] += [eip_row(str(9000 + i), "Considered", behind=[f"{i:08x}" + "0" * 32]) for i in range(40)]
+    text = run_digest(live(tmp_path, many), None, digest.NO_STATE)[1]
+    assert "_Cut to fit Slack; the rest is on <https://nethermindeth.github.io/eipproof/|the site>._" in text
+    assert text.splitlines()[-1].startswith("<https://nethermindeth.github.io/eipproof/|eipproof> · ")
+
+
+def test_saved_state_from_the_old_format_resets_the_comparison(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(digest, "clock", lambda: NOW_LIVE)
+    old = {"behind": {}, "cells": {}, "newest_release": "tests-bogota-devnet@v2.0.0", "pending": [], "snapshot": SNAPSHOT,
+           "source": "live", "stages": {"8141": "Scheduled"}}
+    prev, out = tmp_path / "prev.json", tmp_path / "state.json"
+    prev.write_text(json.dumps(old))
+    cli.main(["digest", "--api", write_api(tmp_path), "--prev", str(prev), "--state-out", str(out)])
+    text = capsys.readouterr().out
+    assert "_Comparison reset: the saved state is from an older digest format; changes are listed from the next post._" in text
+    assert "→" not in text
+    assert json.loads(out.read_text())["format"] == digest.FORMAT
+
+
+def test_cli_without_prev_says_there_is_no_state(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(digest, "clock", lambda: NOW_LIVE)
+    cli.main(["digest", "--api", write_api(tmp_path)])
+    assert capsys.readouterr().out == open(os.path.join(FIXTURES, "digest-first.golden.txt")).read()
+
+
+def test_lines_are_short_for_a_phone(tmp_path):
+    api = live(tmp_path)
+    text = run_digest(api, busy_prev(api))[1]
+    visible = [re.sub(r"<[^|>]+\|([^>]+)>", r"\1", line) for line in text.splitlines()]
+    assert max(len(line) for line in visible) <= 90

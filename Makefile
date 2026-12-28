@@ -1,8 +1,10 @@
 PY ?= .venv/bin/python
 PORT ?= 8765
 ARGS ?=
+API ?= https://nethermindeth.github.io/eipproof/api
+PREVIEW ?= /tmp/eipproof-digest.txt
 
-.PHONY: help venv test golden check build offline serve site
+.PHONY: help venv test golden check build offline serve site digest digest-local digest-check
 
 help:
 	@echo "make site      build site/ from the latest snapshot and serve it on http://localhost:$(PORT)"
@@ -13,6 +15,9 @@ help:
 	@echo "make check     HTML balance and internal links of site/"
 	@echo "make serve     serve site/ on http://localhost:$(PORT)"
 	@echo "make venv      install the pinned dependencies into .venv with uv"
+	@echo "make digest    print the weekly Slack digest from the published API (API=... for another)"
+	@echo "make digest-local  print the weekly Slack digest from site/api"
+	@echo "make digest-check  check every link and number of the digest from API against hive, EIPs and execution-specs"
 
 venv:
 	uv sync -q --frozen
@@ -37,3 +42,13 @@ serve:
 
 site: offline
 	$(MAKE) serve
+
+digest: venv
+	$(PY) -m eipproof.cli digest --api $(API)
+
+digest-local: venv
+	$(PY) -m eipproof.cli digest --api site/api
+
+digest-check: venv
+	$(PY) -m eipproof.cli digest --api $(API) > $(PREVIEW)
+	$(PY) -m eipproof.digestcheck $(PREVIEW) --api $(API)

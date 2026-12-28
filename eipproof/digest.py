@@ -1,22 +1,27 @@
 import http.client
 import json
 import os
+import re
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from . import config
 from .chain import release_short
-from .render import COUNT_ORDER, COUNT_WORD
 
-MAX_CELL_CHANGES = 8
+FORMAT = 2
+MAX_CHARS = 3000
+MAX_GROUPS = 3
+MAX_SPEC_COMMITS = 6
 MAX_AGE = timedelta(hours=24)
 MAX_AHEAD = timedelta(hours=1)
-LAST_WEEK = (timedelta(days=5), timedelta(days=9))
 PAGES_RUNS = f"https://github.com/{config.SELF_REPO}/actions/workflows/pages.yml"
 REQUIRED = {"eips": ("fork", "snapshot", "newest_release", "eips"), "changes": ("pending",),
             "status": ("source", "snapshot"), "client": ("cells",)}
 SPEC_PRS_SOURCE = "spec-prs"
-STATE_KEYS = {"snapshot": str, "newest_release": str, "stages": dict, "cells": dict, "behind": dict, "pending": list}
+STATE_KEYS = {"format": int, "snapshot": str, "newest_release": str, "stages": dict, "results": dict, "behind": dict, "pending": list}
+DEVNET_TAG = re.compile(r"^(.+?-devnet-\d+)")
+NO_STATE = "no saved state from an earlier post"
 
 
 def fetch(src, rel):
@@ -37,8 +42,15 @@ def load(src):
             errors.append(f"{rel} could not be read ({type(e).__name__}: {e})")
             return None
 
+    def read_optional(rel):
+        try:
+            return fetch(src, rel)
+        except (OSError, ValueError, http.client.HTTPException):
+            return None
+
     api = {"eips": read("eips.json"), "changes": read("changes.json"),
-           "clients": {c: read(f"client/{c}.json") for c in config.CLIENTS}, "status": read("status.json")}
+           "clients": {c: read(f"client/{c}.json") for c in config.CLIENTS}, "status": read("status.json"),
+           "releases": read_optional("releases.json")}
     api["errors"] = errors
     return api
 
@@ -125,6 +137,10 @@ def utc(stamp, fmt="%Y-%m-%d %H:%M UTC"):
     return parse_time(stamp).strftime(fmt)
 
 
+def day(stamp):
+    return utc(stamp, "%Y-%m-%d")
+
+
 def plural(n, word):
     return f"{n} {word}{'' if n == 1 else 's'}"
 
@@ -133,220 +149,483 @@ def eip_key(eip):
     return (int(eip) if eip.isdigit() else 0, eip)
 
 
-def state(api):
-    eips = api["eips"]
-    pending = {f'{p["repo"]}#{p["number"]}' for p in api["changes"]["pending"]}
-    return {
-        "source": "live",
-        "snapshot": eips["snapshot"],
-        "newest_release": eips["newest_release"],
-        "stages": {e["eip"]: (e["stage"] or ["?"])[0] for e in eips["eips"]},
-        "cells": {c: {cell["eip"]: cell["headline"] for cell in api["clients"][c]["cells"]} for c in config.CLIENTS},
-        "behind": {e["eip"]: e["eels_todo"]["head"] for e in eips["eips"]
-                   if (e.get("eels_todo") or {}).get("kind") == "eels-update"},
-        "pending": sorted(pending),
-    }
+def label(client):
+    return config.CLIENT_LABEL[client]
 
 
-def stage_line(stages, tested=None):
-    counts = {}
-    for s in stages.values():
-        counts[s] = counts.get(s, 0) + 1
-    order = [s for s in config.TRACKED_STAGES if s in counts] + sorted(s for s in counts if s not in config.TRACKED_STAGES)
-    parts = ", ".join(f"{counts[s]} {s}" for s in order)
-    return f"*EIPs*: {len(stages)} tracked: {parts}" + ("" if tested is None else f"; {tested} with tests")
-
-
-def client_lines(api, pages):
-    lines = []
-    for c in config.CLIENTS:
-        cells = api["clients"][c]["cells"]
-        counts = {}
-        for cell in cells:
-            counts[cell["headline"]] = counts.get(cell["headline"], 0) + 1
-        parts = []
-        for h in COUNT_ORDER + sorted(h for h in counts if h not in COUNT_ORDER):
-            if h not in counts:
-                continue
-            part = f"{counts[h]} {COUNT_WORD.get(h, h)}"
-            if h == "fail":
-                part += " (" + ", ".join(link(pages[cell["eip"]], f'EIP-{cell["eip"]}')
-                                         for cell in sorted(cells, key=lambda x: eip_key(x["eip"])) if cell["headline"] == "fail") + ")"
-            parts.append(part)
-        lines.append(f"• {config.CLIENT_LABEL[c]}: {' · '.join(parts) if parts else 'no cells'}")
-    return lines
-
-
-def stale_line(api, newest):
-    out = []
-    for c in config.CLIENTS:
-        rels = {}
-        for cell in api["clients"][c]["cells"]:
-            if cell["headline"] == "stale-release":
-                r = release_short(cell["links"]["run"].get("release"))
-                rels[r] = rels.get(r, 0) + 1
-        for r in sorted(rels):
-            out.append(f"{config.CLIENT_LABEL[c]} on {r} ({plural(rels[r], 'EIP')})")
-    body = "; ".join(out) if out else "none"
-    return f"*Old test release* (newest {release_short(newest)}): {body}"
-
-
-def behind_lines(api):
-    rows = [e for e in api["eips"]["eips"] if (e.get("eels_todo") or {}).get("kind") == "eels-update"]
-    if not rows:
-        return ["*Spec newer than tests*: none"]
-    lines = ["*Spec newer than tests*:"]
-    for e in sorted(rows, key=lambda x: eip_key(x["eip"])):
-        t = e["eels_todo"]
-        lines.append(f'• {link(t["diff_url"], "EIP-" + e["eip"])}: {plural(t["behind"], "commit")}, '
-                     f'newest {utc(t["head_date"], "%Y-%m-%d")} ({t["head"][:8]})')
-    return lines
-
-
-def pending_line(pending):
-    by_repo = {}
-    for p in pending:
-        repo = p.split("#", 1)[0]
-        by_repo[repo] = by_repo.get(repo, 0) + 1
-    parts = ", ".join(f"{repo.split('/', 1)[-1]} {n}" for repo, n in sorted(by_repo.items()))
-    return f"*Open spec PRs*: {len(pending)}" + (f" ({parts})" if parts else "") + f" · {link(config.SITE_ROOT + '/changes.html', 'list')}"
-
-
-def open_spec_prs_line(now, spec_prs_failure):
-    if spec_prs_failure:
-        return f'*Open spec PRs*: {link(spec_prs_failure["url"], "the open spec PR list could not be read")}'
-    return pending_line(now["pending"])
-
-
-def since_head(prev, now):
-    gap = parse_time(now["snapshot"]) - parse_time(prev["snapshot"])
-    if LAST_WEEK[0] <= gap <= LAST_WEEK[1]:
-        return f'*Since last week* ({utc(prev["snapshot"], "%Y-%m-%d")})'
-    return f'*Since {utc(prev["snapshot"], "%Y-%m-%d")}*'
+def sim_name(simulator):
+    return simulator.rpartition("/")[2].removeprefix("consume-")
 
 
 def release_line(release):
     return release.rpartition("@")[0]
 
 
-def week_lines(prev, now, with_tests=True, with_pending=True):
-    if prev is None:
-        return ["_Week-over-week starts with the next digest._"]
+def release_url(tag):
+    return f"{config.GITHUB}/{config.EELS_REPO}/releases/tag/{quote(tag, safe='')}"
+
+
+def client_page(client):
+    return f"{config.SITE_ROOT}/client-{client}.html"
+
+
+def hive_group(api):
+    urls = {doc.get("listing_url") for doc in api["clients"].values() if doc.get("listing_url")}
+    return min(urls).rsplit("/", 1)[0] if urls else None
+
+
+def runs_of(api, client):
+    runs = api["clients"][client].get("runs")
+    return runs if isinstance(runs, list) else None
+
+
+def simulators_of(api, client):
+    sims = api["clients"][client].get("simulators")
+    return sims if isinstance(sims, list) else []
+
+
+def run_result(run):
+    return {"release": run.get("release"), "ntests": run.get("ntests"), "fails": run.get("fails"), "complete": bool(run.get("complete"))}
+
+
+def results(api):
+    out = {}
+    for c in config.CLIENTS:
+        runs = runs_of(api, c)
+        if runs is not None:
+            out[c] = {run["simulator"]: run_result(run) for run in runs}
+    return out
+
+
+def behind(api):
+    return {e["eip"]: list(e["eels_todo"].get("changes") or [e["eels_todo"]["head"]]) for e in api["eips"]["eips"]
+            if (e.get("eels_todo") or {}).get("kind") == "eels-update"}
+
+
+def state(api):
+    eips = api["eips"]
+    return {
+        "format": FORMAT,
+        "source": "live",
+        "fork": eips["fork"],
+        "hive": hive_group(api),
+        "snapshot": eips["snapshot"],
+        "newest_release": eips["newest_release"],
+        "stages": {e["eip"]: (e["stage"] or ["?"])[0] for e in eips["eips"]},
+        "results": results(api),
+        "behind": behind(api),
+        "pending": sorted({f'{p["repo"]}#{p["number"]}' for p in api["changes"]["pending"]}),
+    }
+
+
+def eip_rows(api):
+    return {e["eip"]: e for e in api["eips"]["eips"]}
+
+
+def run_on_newest(run, newest):
+    return run.get("release") == newest
+
+
+def failing(run, newest):
+    return run_on_newest(run, newest) and run.get("complete") and (run.get("fails") or 0) > 0
+
+
+def clean(run, newest):
+    return run_on_newest(run, newest) and run.get("complete") and run.get("fails") == 0
+
+
+def client_runs(api, client):
+    by_sim = {run.get("simulator"): run for run in runs_of(api, client) or []}
+    return [(sim, by_sim.get(sim)) for sim in simulators_of(api, client)]
+
+
+def has_runs(api, client):
+    return runs_of(api, client) is not None and bool(simulators_of(api, client))
+
+
+def client_failing(api, client, newest):
+    return has_runs(api, client) and any(run and failing(run, newest) for _, run in client_runs(api, client))
+
+
+def client_clean(api, client, newest):
+    return has_runs(api, client) and all(run and clean(run, newest) for _, run in client_runs(api, client))
+
+
+def primary_run(api, client, newest):
+    runs = [run for _, run in client_runs(api, client) if run and failing(run, newest)]
+    grouped = [run for run in runs if run.get("failure_groups")]
+    return (grouped or runs or [None])[0]
+
+
+def count_text(run):
+    return f'{run["fails"]}/{run["ntests"]} failed'
+
+
+def zero_line(runs, newest):
+    names = [sim_name(sim) for sim, run in runs if run and clean(run, newest)]
+    return [f"• 0 failed: {', '.join(names)}"] if names else []
+
+
+def sim_line(sim, run, newest, primary):
+    name = sim_name(sim)
+    if run is not None and clean(run, newest):
+        return None
+    if run is None:
+        return f"• {name}: no run"
+    if not run.get("complete"):
+        return f"• {name}: no complete run"
+    if not run_on_newest(run, newest):
+        return f'• {name}: newest run on {escape(release_short(run.get("release") or "an unknown release"))}'
+    if run is primary:
+        return f'• {name}: {link(run["url"], count_text(run))}'
+    return f"• {name}: {count_text(run)}"
+
+
+def group_text(group):
+    eip = f'EIP-{group["eip"]} ' if group.get("eip") else ""
+    return f'• {eip}`{escape(str(group["test"]))}`: {group["count"]}'
+
+
+def group_lines(client, run):
+    if run is None:
+        return []
+    groups = run.get("failure_groups")
+    if not groups:
+        return ["• failing tests: see the hive run"]
+    lines = [f"_{sim_name(run['simulator'])} failures:_"] + [group_text(g) for g in groups[:MAX_GROUPS]]
+    if len(groups) > MAX_GROUPS:
+        lines.append(f"• {link(client_page(client), str(len(groups) - MAX_GROUPS) + ' more')}")
+    return lines
+
+
+def client_block(api, client, newest):
+    primary, runs = primary_run(api, client, newest), client_runs(api, client)
+    lines = [f"*{link(client_page(client), label(client))}*"]
+    lines += [line for sim, run in runs if (line := sim_line(sim, run, newest, primary))]
+    return lines + zero_line(runs, newest) + group_lines(client, primary)
+
+
+def clients_without_runs(api):
+    return [c for c in config.CLIENTS if not has_runs(api, c)]
+
+
+def client_lines(api):
+    newest = api["eips"]["newest_release"]
+    with_runs = [c for c in config.CLIENTS if has_runs(api, c)]
+    lines = [f"*Clients* on {escape(release_short(newest))}, newest hive run of each eels/consume-* simulator"] if with_runs else []
+    failing_first = sorted((c for c in with_runs if not client_clean(api, c, newest)),
+                           key=lambda c: not client_failing(api, c, newest))
+    for c in failing_first:
+        lines += client_block(api, c, newest)
+    clean_clients = [c for c in config.CLIENTS if client_clean(api, c, newest)]
+    if clean_clients:
+        sims = sorted({sim_name(s) for c in clean_clients for s in simulators_of(api, c)})
+        lines.append(f"*0 failed* in {', '.join(sims)}: {', '.join(label(c) for c in clean_clients)}")
+    missing = clients_without_runs(api)
+    if missing:
+        lines.append(f"_Hive runs missing from the site API: {', '.join(label(c) for c in missing)}_")
+    return lines
+
+
+def failing_clients(api):
+    newest = api["eips"]["newest_release"]
+    return [c for c in config.CLIENTS if client_failing(api, c, newest)]
+
+
+def reproduce_line(api):
+    clients = failing_clients(api)
+    if not clients:
+        return []
+    return ["*Reproduce*: no verified command yet; each client page above lists the failing test ids"]
+
+
+def behind_lines(api):
+    rows = [e for e in api["eips"]["eips"] if (e.get("eels_todo") or {}).get("kind") == "eels-update"]
+    if not rows:
+        return []
+    lines = ["*Tests behind spec*, commits for test authors to cover:"]
+    for e in sorted(rows, key=lambda x: eip_key(x["eip"])):
+        todo = e["eels_todo"]
+        lines.append(f'• {link(todo["diff_url"], "EIP-" + e["eip"])}: {plural(todo["behind"], "commit")}')
+    return lines
+
+
+def image_devnet(image):
+    tag = image.rpartition(":")[2] if image else ""
+    m = DEVNET_TAG.match(tag)
+    return m.group(1) if m else (tag or None)
+
+
+def client_devnets(api):
+    out = {}
+    for c in config.CLIENTS:
+        images = {image_devnet(cell.get("links", {}).get("run", {}).get("image")) for cell in api["clients"][c]["cells"]}
+        images.discard(None)
+        if images:
+            out[c] = ", ".join(sorted(images))
+    return out
+
+
+def notes(api):
+    releases = api.get("releases") if isinstance(api.get("releases"), dict) else {}
+    found = releases.get("notes")
+    return found if isinstance(found, dict) else {}
+
+
+def devnet_links(api):
+    found = notes(api)
+    parts = []
+    if found.get("devnet_url") and found.get("devnet"):
+        parts.append(link(found["devnet_url"], f'{found["devnet"]} spec'))
+    if found.get("tracker_url"):
+        parts.append(link(found["tracker_url"], "test release tracker"))
+    return parts
+
+
+def devnet_lines(api):
+    devnets = client_devnets(api)
     lines = []
-    if with_tests and release_line(prev["newest_release"]) != release_line(now["newest_release"]):
-        lines.append(f'test release line changed: {escape(prev["newest_release"])} → {escape(now["newest_release"])}')
-        with_tests = False
-    elif with_tests and prev["newest_release"] != now["newest_release"]:
-        lines.append(f'newest tests {release_short(prev["newest_release"])} → {release_short(now["newest_release"])}')
-    for eip in sorted(set(prev["stages"]) | set(now["stages"]), key=eip_key):
-        a, b = prev["stages"].get(eip), now["stages"].get(eip)
-        if a is None:
-            lines.append(f"EIP-{eip} added as {b}")
-        elif b is None:
-            lines.append(f"EIP-{eip} dropped (was {a})")
-        elif a != b:
-            lines.append(f"EIP-{eip} {a} → {b}")
-    changed = []
-    for c in config.CLIENTS if with_tests else ():
-        old, new = prev["cells"].get(c, {}), now["cells"].get(c, {})
-        for eip in sorted(set(old) & set(new), key=eip_key):
-            if old[eip] != new[eip]:
-                changed.append(f"{config.CLIENT_LABEL[c]} EIP-{eip}: {COUNT_WORD.get(old[eip], old[eip])} → {COUNT_WORD.get(new[eip], new[eip])}")
-    lines += changed[:MAX_CELL_CHANGES]
-    if len(changed) > MAX_CELL_CHANGES:
-        lines.append(f"and {len(changed) - MAX_CELL_CHANGES} more cell changes")
-    for eip in sorted(set(prev["behind"]) | set(now["behind"]), key=eip_key) if with_tests else ():
-        a, b = prev["behind"].get(eip), now["behind"].get(eip)
-        if b and a != b:
-            lines.append(f"EIP-{eip} spec moved past tests")
-        elif a and not b:
-            lines.append(f"EIP-{eip} tests caught up with spec")
-    old_p, new_p = set(prev["pending"]), set(now["pending"])
-    if with_pending and old_p != new_p:
-        lines.append(f"open spec PRs {len(old_p)} → {len(new_p)} (+{len(new_p - old_p)} opened, −{len(old_p - new_p)} merged or closed)")
-    head = since_head(prev, now)
-    if not lines:
-        return [f"{head}: no changes"]
-    return [f"{head}:"] + [f"• {line}" for line in lines]
+    if devnets:
+        common = max(sorted(set(devnets.values())), key=lambda d: list(devnets.values()).count(d))
+        lines.append(f"*Devnet*: hive images under test: {escape(common)}")
+        lines += [f"• {label(c)} image: {escape(d)}" for c, d in devnets.items() if d != common]
+        lines += [f"• {label(c)}: no image tag" for c in config.CLIENTS if c not in devnets]
+    links = devnet_links(api)
+    if links:
+        lines.append(("" if lines else "*Devnet*: ") + " · ".join(links))
+    return lines
 
 
-def title_text(api):
-    eips = api["eips"] if isinstance(api.get("eips"), dict) else {}
+def footer(api, spec_prs_failure):
+    site = link(config.SITE_ROOT + "/", "eipproof")
+    if spec_prs_failure:
+        return f'{site} · {link(spec_prs_failure["url"], "open spec PR list could not be read")}'
+    count = len(state(api)["pending"])
+    return f'{site} · {link(config.SITE_ROOT + "/changes.html", plural(count, "open spec PR"))}'
+
+
+def title(api):
+    eips = api["eips"]
     meta = eips.get("meta") if isinstance(eips.get("meta"), dict) else {}
     name = meta.get("name") or config.META_NAME
-    return f'*{escape(str(name))} weekly* · {link(config.SITE_ROOT + "/", "eipproof")}'
+    return f'*{escape(str(name))} weekly* · {utc(eips["snapshot"])}'
 
 
-def unavailable_text(api, now):
-    return "\n".join([f"{title_text(api)} · no current data",
-                      f":warning: {escape(unavailable_reason(api, now))}",
-                      f'{link(config.SITE_ROOT + "/", "site")} · {link(PAGES_RUNS, "pages workflow runs")}']) + "\n"
+def title_lines(api):
+    newest = api["eips"]["newest_release"]
+    return [title(api), f"Tests {link(release_url(newest), newest)}"]
 
 
-def partial_text(api, prev):
-    now = state(api)
-    spec_prs_failure = spec_prs_problem(api)
-    lines = [f'{title_text(api)} · snapshot {utc(api["eips"]["snapshot"])}',
-             ":warning: test results left out, a source failed:"]
-    lines += [f'• {link(p["url"], p["source"])}: {escape(p["problem"])}' for p in source_problems(api)]
-    lines.append(stage_line(now["stages"]))
-    lines.append(open_spec_prs_line(now, spec_prs_failure))
-    lines += week_lines(prev, now, with_tests=False, with_pending=spec_prs_failure is None)
+def reset_reason(prev, now):
+    if prev.get("fork") != now["fork"]:
+        return f'the fork changed from {prev.get("fork")} to {now["fork"]}'
+    if prev.get("hive") and now["hive"] and prev["hive"] != now["hive"]:
+        return f'the hive group changed from {prev["hive"]} to {now["hive"]}'
+    if release_line(prev["newest_release"]) != release_line(now["newest_release"]):
+        return f'the test release line changed from {prev["newest_release"]} to {now["newest_release"]}'
+    return None
+
+
+def release_change(prev, now):
+    if prev["newest_release"] == now["newest_release"]:
+        return []
+    return [f'• New test release {link(release_url(now["newest_release"]), release_short(now["newest_release"]))} '
+            f'(was {escape(release_short(prev["newest_release"]))}); client results are compared from the next post']
+
+
+def stage_link(api, eip):
+    commit = (eip_rows(api).get(eip) or {}).get("stage_commit")
+    if not isinstance(commit, dict) or not commit.get("url"):
+        return ""
+    meta = (api["eips"].get("meta") or {}).get("eip") or config.META_EIP
+    return f' ({link(commit["url"], f"EIP-{meta} {str(commit.get("commit", ""))[:8]}")})'
+
+
+def stage_changes(api, prev, now):
+    lines = []
+    for eip in sorted(set(prev["stages"]) | set(now["stages"]), key=eip_key):
+        a, b = prev["stages"].get(eip), now["stages"].get(eip)
+        if a == b:
+            continue
+        move = f"added as {b}" if a is None else f"dropped (was {a})" if b is None else f"{a} → {b}"
+        lines.append(f"• EIP-{eip} {escape(move)}{stage_link(api, eip)}")
+    return lines
+
+
+def compared(prev_run, run):
+    return prev_run is not None and run is not None and prev_run.get("release") == run.get("release")
+
+
+def result_change(client, sim, prev_run, run):
+    name = f"{label(client)} {sim_name(sim)}"
+    if prev_run["complete"] and not run["complete"]:
+        return "worse", f'• {name}: no complete run (was {prev_run["fails"]}/{prev_run["ntests"]} failed)'
+    if not prev_run["complete"] and run["complete"]:
+        return "better", f'• {name}: complete run again, {run["fails"]}/{run["ntests"]} failed'
+    if run["complete"] and run["fails"] != prev_run["fails"]:
+        kind = "worse" if run["fails"] > prev_run["fails"] else "better"
+        return kind, f'• {name}: {prev_run["fails"]} → {run["fails"]} failed of {run["ntests"]}'
+    return None
+
+
+def result_changes(prev, now):
+    found = {"worse": [], "better": []}
+    for c in config.CLIENTS:
+        old, new = prev["results"].get(c) or {}, now["results"].get(c) or {}
+        for sim in config.SIMULATORS:
+            if compared(old.get(sim), new.get(sim)):
+                change = result_change(c, sim, old[sim], new[sim])
+                if change:
+                    found[change[0]].append(change[1])
+    return found
+
+
+def subject_of(api, eip, commit):
+    rows = (eip_rows(api).get(eip) or {}).get("spec_commits") or []
+    return next((r for r in rows if r.get("commit") == commit), None)
+
+
+def spec_commit_line(api, eip, commit):
+    row = subject_of(api, eip, commit) or {}
+    url = row.get("url") or f"{config.GITHUB}/{config.EIPS_REPO}/commit/{commit}"
+    return f'• EIP-{eip} spec: {link(url, row.get("subject") or "commit " + commit[:8])}'
+
+
+def spec_changes(api, prev, now):
+    lines = []
+    for eip in sorted(now["behind"], key=eip_key):
+        seen = set(prev["behind"].get(eip) or [])
+        lines += [spec_commit_line(api, eip, c) for c in now["behind"][eip] if c not in seen]
+    if len(lines) > MAX_SPEC_COMMITS:
+        more = len(lines) - MAX_SPEC_COMMITS
+        lines = lines[:MAX_SPEC_COMMITS] + [f'• {link(config.SITE_ROOT + "/changes.html", plural(more, "more spec commit"))}']
+    return lines
+
+
+def change_lines(api, prev, now, with_tests=True):
+    if not with_tests:
+        return stage_changes(api, prev, now)
+    found = result_changes(prev, now)
+    return release_change(prev, now) + stage_changes(api, prev, now) + found["worse"] + found["better"] + spec_changes(api, prev, now)
+
+
+def since(prev):
+    return f'*Since {day(prev["snapshot"])}*'
+
+
+def reset_line(reason):
+    return f"_Comparison reset: {escape(reason)}; changes are listed from the next post._"
+
+
+def failing_line(api):
+    clients = failing_clients(api)
+    missing = clients_without_runs(api)
+    text = ", ".join(label(c) for c in clients) if clients else "none"
+    if missing:
+        text += f"; hive runs missing for {', '.join(label(c) for c in missing)}"
+    return f"Failing clients: {text}"
+
+
+def quiet_text(api, prev):
+    return lines_text([title(api), f'No changes since {day(prev["snapshot"])}.', failing_line(api)])
+
+
+def what_changed(api, prev, reason):
+    reason = reason or (NO_STATE if prev is None else reset_reason(prev, state(api)))
+    if reason:
+        return [reset_line(reason)], False
+    lines = change_lines(api, prev, state(api))
+    return [since(prev) + ":"] + lines, not lines
+
+
+def render(api, prev=None, spec_prs_failure=None, reason=None):
+    changed, quiet = what_changed(api, prev, reason)
+    if quiet:
+        return quiet_text(api, prev)
+    lines = title_lines(api) + changed + client_lines(api) + reproduce_line(api) + behind_lines(api) + devnet_lines(api)
+    return fit(lines, footer(api, spec_prs_failure))
+
+
+def lines_text(lines):
     return "\n".join(lines) + "\n"
 
 
+def fit(lines, last):
+    cut = f'_Cut to fit Slack; the rest is on {link(config.SITE_ROOT + "/", "the site")}._'
+    if len(lines_text(lines + [last])) <= MAX_CHARS:
+        return lines_text(lines + [last])
+    while lines and len(lines_text(lines + [cut, last])) > MAX_CHARS:
+        lines = lines[:-1]
+    return lines_text(lines + [cut, last])
+
+
+def unavailable_text(api, now):
+    eips = api["eips"] if isinstance(api.get("eips"), dict) else {}
+    meta = eips.get("meta") if isinstance(eips.get("meta"), dict) else {}
+    name = meta.get("name") or config.META_NAME
+    return lines_text([f"*{escape(str(name))} weekly* · no current data",
+                       f":warning: {escape(unavailable_reason(api, now))}",
+                       f'{link(config.SITE_ROOT + "/", "site")} · {link(PAGES_RUNS, "pages workflow runs")}'])
+
+
+def partial_text(api, prev, reason=None):
+    now = state(api)
+    spec_prs_failure = spec_prs_problem(api)
+    lines = [title(api), ":warning: test results left out, a source failed:"]
+    lines += [f'• {link(p["url"], p["source"])}: {escape(p["problem"])}' for p in source_problems(api)]
+    reason = reason or (NO_STATE if prev is None else reset_reason(prev, now))
+    if reason:
+        lines.append(reset_line(reason))
+    else:
+        lines += [since(prev) + ":"] + (change_lines(api, prev, now, with_tests=False) or ["• no stage changes"])
+    return fit(lines, footer(api, spec_prs_failure))
+
+
 def partial_state(api, prev):
-    if prev is None:
+    if prev is None or reset_reason(prev, state(api)):
         return None
     now = state(api)
-    carried = {**now, "cells": prev["cells"], "newest_release": prev["newest_release"], "behind": prev["behind"]}
+    carried = {**now, "results": prev["results"], "newest_release": prev["newest_release"], "behind": prev["behind"]}
     return {**carried, "pending": prev["pending"]} if spec_prs_problem(api) else carried
 
 
 def spec_prs_only_state(api, prev):
-    if prev is None:
+    if prev is None or reset_reason(prev, state(api)):
         return None
     return {**state(api), "pending": prev["pending"]}
 
 
-def render(api, prev=None, spec_prs_failure=None):
-    now = state(api)
-    eips = api["eips"]
-    pages = {e["eip"]: e["page"] for e in eips["eips"]}
-    tested = len({cell["eip"] for c in config.CLIENTS for cell in api["clients"][c]["cells"]})
-    lines = [f'{title_text(api)} · snapshot {utc(eips["snapshot"])} · tests {release_short(eips["newest_release"])}']
-    lines.append(stage_line(now["stages"], tested))
-    lines.append(f'*Clients vs {release_short(eips["newest_release"])}*:')
-    lines += client_lines(api, pages)
-    lines.append(stale_line(api, eips["newest_release"]))
-    lines += behind_lines(api)
-    lines.append(open_spec_prs_line(now, spec_prs_failure))
-    lines += week_lines(prev, now, with_pending=spec_prs_failure is None)
-    return "\n".join(lines) + "\n"
-
-
-def read_state(path):
+def saved_state(path):
     try:
         with open(path) as f:
             prev = json.load(f)
-        if not all(isinstance(prev.get(key), kind) for key, kind in STATE_KEYS.items()):
-            return None
-        if prev.get("source") != "live":
-            return None
+    except OSError:
+        return None, NO_STATE
+    except ValueError:
+        return None, "the saved state could not be read"
+    if not isinstance(prev, dict) or not all(isinstance(prev.get(k), kind) for k, kind in STATE_KEYS.items()) or prev["format"] != FORMAT:
+        return None, "the saved state is from an older digest format"
+    if prev.get("source") != "live":
+        return None, "the saved state was not taken from live data"
+    try:
         parse_time(prev["snapshot"])
-        return prev
-    except (OSError, ValueError, AttributeError):
-        return None
+    except (ValueError, AttributeError):
+        return None, "the saved state could not be read"
+    return prev, None
 
 
-def digest(api, prev, now):
+def read_state(path):
+    return saved_state(path)[0]
+
+
+def digest(api, prev, now, reason=None):
     kind = mode(api, now)
     if kind == "normal":
-        return kind, render(api, prev), state(api)
+        return kind, render(api, prev, reason=reason), state(api)
     if kind == "partial" and only_spec_prs_failed(api):
-        return kind, render(api, prev, spec_prs_problem(api)), spec_prs_only_state(api, prev)
+        return kind, render(api, prev, spec_prs_problem(api), reason), spec_prs_only_state(api, prev)
     if kind == "partial":
-        return kind, partial_text(api, prev), partial_state(api, prev)
+        return kind, partial_text(api, prev, reason), partial_state(api, prev)
     return kind, unavailable_text(api, now), None
 
 
@@ -355,8 +634,8 @@ def clock():
 
 
 def main(args):
-    prev = read_state(args.prev) if args.prev else None
-    kind, text, new_state = digest(load(args.api), prev, clock())
+    prev, reason = saved_state(args.prev) if args.prev else (None, NO_STATE)
+    kind, text, new_state = digest(load(args.api), prev, clock(), reason)
     print(text, end="")
     if args.mode_out:
         with open(args.mode_out, "w") as f:

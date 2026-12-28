@@ -1,0 +1,39 @@
+*Hegotá weekly* · 2026-12-28 23:04 UTC
+Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0|tests-hegota-devnet@v1.0.0>
+*Since 2026-12-21*:
+• EIP-8141 Considered → Scheduled (<https://github.com/ethereum/EIPs/commit/e400af2800000000000000000000000000000000|EIP-8081 e400af28>)
+*Clients* on v1.0.0, newest hive run of each eels/consume-* simulator
+*<https://nethermindeth.github.io/eipproof/client-go-ethereum.html|Geth>*
+• engine: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-2.json&suitename=eels%2Fconsume-engine|2/41628 failed>
+• enginex: 2/41628 failed
+• 0 failed: rlp, wirex
+_engine failures:_
+• EIP-8141 `test_invalid_tx_fields`: 2
+*<https://nethermindeth.github.io/eipproof/client-reth.html|Reth>*
+• engine: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-7.json&suitename=eels%2Fconsume-engine|7/41628 failed>
+• enginex: 7/41628 failed
+• rlp: 6/41579 failed
+• wirex: 439/82518 failed
+_engine failures:_
+• EIP-7928 `test_bal_invalid_ordering`: 3
+• `test_high_gas_price_paris`: 1
+• EIP-1559 `test_invalid_chain_id`: 1
+• <https://nethermindeth.github.io/eipproof/client-reth.html|2 more>
+*<https://nethermindeth.github.io/eipproof/client-besu.html|Besu>*
+• engine: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-53.json&suitename=eels%2Fconsume-engine|53/41628 failed>
+• enginex: 53/41628 failed
+• rlp: 52/41579 failed
+• wirex: 170/82558 failed
+_engine failures:_
+• EIP-4844 `test_fork_transition_excess_blob_gas_post_blob_genesis`: 36
+• EIP-7918 `test_reserve_price_at_transition`: 11
+• EIP-8565 `test_vouch_reset_around_system_call`: 4
+• <https://nethermindeth.github.io/eipproof/client-besu.html|1 more>
+*0 failed* in engine, enginex, rlp, wirex: Nethermind, ethrex
+*Reproduce*: no verified command yet; each client page above lists the failing test ids
+*Tests behind spec*, commits for test authors to cover:
+• <https://github.com/ethereum/EIPs/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...ab15ef2300000000000000000000000000000000|EIP-8141>: 2 commits
+• <https://github.com/ethereum/EIPs/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...7107043e00000000000000000000000000000000|EIP-8483>: 1 commit
+*Devnet*: hive images under test: hegota-devnet-1
+<https://notes.ethereum.org/@ethpandaops/hegota-devnet-1|hegota-devnet-1 spec> · <https://github.com/ethereum/execution-specs/issues/4191|test release tracker>
+<https://nethermindeth.github.io/eipproof/|eipproof> · <https://nethermindeth.github.io/eipproof/changes.html|3 open spec PRs>

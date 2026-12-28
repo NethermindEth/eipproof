@@ -71,6 +71,19 @@ When upstream renames a fork's release line, append the new prefix to that fork'
 - After each deploy, `python -m eipproof.smoke <url> <sha>` checks the live pages and JSON, and fails the run if they are wrong.
 - Run `pages` by hand with `force_fallback` to test the snapshot path.
 
+## Weekly digest
+
+`hegota-digest` posts a Slack message every Monday from the published API. The text is made by `eipproof/digest.py` from the API alone, the same input gives the same text, and it fits in 3000 characters. In order: the newest test release; what changed since the saved state (new release, stage moves with the EIP-8081 commit, client results that got worse then better, new spec commits); each client with the failed and total count of the newest hive run of every simulator and its failures grouped by EIP and test function; tests behind spec, as work for test authors; the devnet named in the hive image tags; open spec PRs. With nothing new and no client worse it is three lines.
+
+The comparison resets, and says so, when there is no saved state, the state has an older format, or the fork, hive group or test release line changed. Client results are compared only between runs on the same release. A run that did not finish or has no tests is "no complete run". Missing API fields shorten the text; they are never shown as zero.
+
+```bash
+make digest                    # preview from the published API
+make digest-local              # preview from site/api after make build
+make digest-check              # check every link (HTTP 200) and number of the preview against hive, EIPs and execution-specs
+make digest-check API=site/api
+```
+
 ## Check a client PR
 
 ```bash
