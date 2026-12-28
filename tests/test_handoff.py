@@ -296,12 +296,27 @@ def test_unreadable_spec_pr_files_keep_the_build_with_one_problem(monkeypatch, t
     write_earlier(tmp_path, "2026-12-27.json", "2026-12-27T00:00:00Z", EARLIER)
     calls = unreadable_pr_files(monkeypatch)
     specs, logged = specs_without_tests(monkeypatch, tmp_path, two_open_spec_prs, eips=("7906", "7928"))
-    assert len(calls) == 2 * handoff.TRIES
+    assert len(calls) == handoff.TRIES
     assert specs["eips"]["7906"]["pending"] == EARLIER and specs["eips"]["7928"]["pending"] == []
     assert [(p["source"], p["url"]) for p in specs["source_problems"]] == [("spec-prs", PULLS_URL)]
     problem = specs["source_problems"][0]["problem"]
     assert "2 EIP(s)" in problem and "HTTP 504: Gateway Timeout" in problem and "taken 2026-12-27T00:00:00Z" in problem
-    assert sum("open spec PRs" in line for line in logged) == 2
+    assert sum("open spec PRs" in line for line in logged) == 1
+
+
+def test_files_are_not_fetched_again_after_the_first_unreadable_pr(monkeypatch, tmp_path):
+    with open(tmp_path / "2026-12-27.json", "w") as f:
+        json.dump({"taken_at": "2026-12-27T00:00:00Z", "eips": {"7906": {"pending": EARLIER}, "7928": {"pending": EARLIER}, "7999": {"pending": EARLIER}}}, f)
+    calls = unreadable_pr_files(monkeypatch)
+    listing = lambda repo, state: ([pull(1, "Update EIP-7906"), pull(2, "Update EIP-7928"), pull(3, "EIP-7928 typo"), pull(4, "Unrelated")], False)
+    specs, _ = specs_without_tests(monkeypatch, tmp_path, listing, eips=("7906", "7928", "7999"))
+    assert len(calls) <= handoff.TRIES
+    assert all("/pulls/1/files" in c for c in calls)
+    assert specs["eips"]["7906"]["pending"] == EARLIER and specs["eips"]["7928"]["pending"] == EARLIER
+    assert specs["eips"]["7999"]["pending"] == []
+    assert [p["source"] for p in specs["source_problems"]] == ["spec-prs"]
+    problem = specs["source_problems"][0]["problem"]
+    assert "for 2 EIP(s)" in problem and "HTTP 504: Gateway Timeout" in problem and "taken 2026-12-27T00:00:00Z" in problem
 
 
 def test_unreadable_spec_pr_files_without_a_recent_list_show_no_pending(monkeypatch, tmp_path):
