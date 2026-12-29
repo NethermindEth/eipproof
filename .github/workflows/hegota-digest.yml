@@ -40,8 +40,10 @@ jobs:
             git show "FETCH_HEAD:$STATE_PATH" > "$RUNNER_TEMP/prev.json" 2>/dev/null || rm -f "$RUNNER_TEMP/prev.json"
           fi
           .venv/bin/python -m eipproof.cli digest --api "$API_URL" --prev "$RUNNER_TEMP/prev.json" \
-            --state-out "$RUNNER_TEMP/state.json" --mode-out "$RUNNER_TEMP/mode.txt" > "$RUNNER_TEMP/digest.txt"
+            --state-out "$RUNNER_TEMP/state.json" --mode-out "$RUNNER_TEMP/mode.txt" \
+            --payload-out "$RUNNER_TEMP/payload.json" --fallback-out "$RUNNER_TEMP/fallback.json" > "$RUNNER_TEMP/digest.txt"
           { echo '```'; cat "$RUNNER_TEMP/digest.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '<details><summary>Slack payload</summary>'; echo; echo '```json'; cat "$RUNNER_TEMP/payload.json"; echo '```'; echo '</details>'; } >> "$GITHUB_STEP_SUMMARY"
           echo "digest mode: $(cat "$RUNNER_TEMP/mode.txt")" >> "$GITHUB_STEP_SUMMARY"
       - id: post
         env:
@@ -53,11 +55,13 @@ jobs:
             echo "posted=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          jq -n --rawfile text "$RUNNER_TEMP/digest.txt" '{text: $text, unfurl_links: false, unfurl_media: false}' \
-            | curl -fsS --retry 3 -X POST -H 'Content-Type: application/json' --data @- "$SLACK_WEBHOOK_URL"
-          echo
+          if ! form=$(bash .github/scripts/slack-post.sh "$RUNNER_TEMP/payload.json" "$RUNNER_TEMP/fallback.json"); then
+            echo "posted=false" >> "$GITHUB_OUTPUT"
+            echo "not posted to Slack, or not known to be posted; state not saved" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           echo "posted=true" >> "$GITHUB_OUTPUT"
-          echo "posted to Slack" >> "$GITHUB_STEP_SUMMARY"
+          echo "posted to Slack as $form" >> "$GITHUB_STEP_SUMMARY"
       - if: steps.post.outputs.posted == 'true'
         run: |
           if [ ! -f "$RUNNER_TEMP/state.json" ]; then
