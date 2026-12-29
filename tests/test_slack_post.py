@@ -140,8 +140,9 @@ def test_failed_verification_is_deferred_until_after_post_even_in_dry_run(tmp_pa
     assert steps[-1]["env"]["CHECK_RESULT"] == "${{ steps.verify.outputs.result }}"
     for result, mode in [("124", "normal"), ("2", "normal"), ("1", "normal"), ("0", "unavailable"), ("0", "normal")]:
         (tmp_path / "mode.txt").write_text(mode)
-        rc = subprocess.run(["bash", "-ec", steps[-1]["run"]], env={**env, "CHECK_RESULT": result}).returncode
-        assert rc == (result != "0" or mode != "normal")
+        done = subprocess.run(["bash", "-ec", steps[-1]["run"]], env={**env, "CHECK_RESULT": result}, capture_output=True, text=True)
+        assert done.returncode == (result == "1" or mode != "normal")
+        assert ("::warning title=digestcheck::" in done.stdout) == (result in ("2", "124"))
 
 
 @pytest.mark.parametrize("code", [301, 401, 429, 500, 502, 503])

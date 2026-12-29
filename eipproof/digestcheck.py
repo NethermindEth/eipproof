@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import timedelta
@@ -104,8 +105,14 @@ def status_of(url):
 
 def check_links(text, report):
     for url in sorted({html.unescape(u) for u, _ in LINK.findall(text)}):
-        code = status_of(url)
-        if not isinstance(code, int) or code >= 500 or code in (403, 408, 429):
+        for attempt in range(3):
+            if attempt:
+                time.sleep(attempt)
+            code = status_of(url)
+            transient = not isinstance(code, int) or 500 <= code < 600 or code in (408, 429)
+            if not transient:
+                break
+        if transient or code == 403:
             report.unavailable("link", f"{code} {url}")
         else:
             report.check(code == 200, "link", f"{code} {url}")

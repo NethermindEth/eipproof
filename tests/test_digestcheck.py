@@ -287,8 +287,21 @@ def test_rotated_listing_and_network_errors_are_not_failed_claims(monkeypatch, c
     monkeypatch.setattr(digestcheck, "listing_by_file", lambda: {})
     report = digestcheck.Report()
     digestcheck.check_count(fake_api(), "reth", "engine", 2, 10, report, {})
+    monkeypatch.setattr(digestcheck.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(digestcheck, "status_of", lambda url: 503)
     digestcheck.check_links(TEXT, report)
     assert report.result() == 2
     out = capsys.readouterr().out
     assert "could not check reth engine release" in out and "could not check link" in out and "0 failed" in out
+
+
+def test_link_checks_back_off_only_for_transient_failures(monkeypatch):
+    for code, result, waits in [(503, 0, [1, 2]), (408, 0, [1, 2]), (429, 0, [1, 2]), ("timeout", 0, [1, 2]),
+                                (403, 2, []), (404, 1, [])]:
+        delays = []
+        responses = iter([code, code, 200])
+        monkeypatch.setattr(digestcheck.time, "sleep", delays.append)
+        monkeypatch.setattr(digestcheck, "status_of", lambda url: next(responses))
+        report = digestcheck.Report()
+        digestcheck.check_links("<https://example.org|site>", report)
+        assert delays == waits and report.result() == result
