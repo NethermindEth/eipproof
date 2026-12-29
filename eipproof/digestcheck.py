@@ -53,7 +53,7 @@ RECENT_SPEC = re.compile(r"^• (\d{4}-\d\d-\d\d) EIP-(\d+) spec: <https://githu
 MORE_SPEC = re.compile(r"^• <[^|]+\|(\d+) more spec commits?>$")
 SCOPE = re.compile(r"^\*Scheduled\*: (none|(?:EIP-\d+, )*EIP-\d+) · <[^|]+\|(\d+) Considered>$")
 SAVED_STATE = [re.compile(p) for p in (r"^\*Since \d{4}-\d\d-\d\d\*:$", r"^No changes since \d{4}-\d\d-\d\d\.$",
-                                         r"^• <[^|]+\|\d+ more spec commits?>$", r"^_Comparison reset: .+\._$")]
+                                         r"^• <[^|]+\|\d+ more spec commits?>$", r"^• <[^|]+\|\d+ worse results?>$", r"^_Comparison reset: .+\._$")]
 TEXT_ONLY = [re.compile(p) for p in (r"^_Left out to fit Slack: .+\._$", r"^(?:\*Devnet\*: )?<https://notes\.ethereum\.org/@ethpandaops/[^|]+\|\S+ spec>",
                                        r"^<https://github\.com/ethereum/execution-specs/issues/\d+\|test release tracker>$",
                                        r"^• <[^|]+\|[A-Za-z][\w-]*>: (?!\d).+$", r"^:warning: .+$",
@@ -410,9 +410,9 @@ def stage_moves_in_window(repo, span):
 
 
 def check_stage_group(key, group, remaining, report):
-    if counted := re.fullmatch(r"(\d+) Proposed removed", group):
-        removed = [m for m in remaining if m[:2] == key and m[3:] == ("Proposed", None)]
-        report.check(len(removed) == int(counted[1]), "Proposed removals", f"{group}, history {len(removed)}")
+    if counted := re.fullmatch(r"(\d+) (?:(\w+) )?(?:→ (\w+)|removed)", group):
+        removed = [m for m in remaining if m[:2] == key and m[3:] == counted.groups()[1:]]
+        report.check(len(removed) == int(counted[1]), "stage change count", f"{group}, history {len(removed)}")
         for move in removed:
             remaining.remove(move)
         return

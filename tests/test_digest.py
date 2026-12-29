@@ -1216,3 +1216,24 @@ def test_release_tag_preflight_only_blocks_definite_404(tmp_path, monkeypatch, c
         assert "tests-hegota-devnet@v1.0.1 not found (HTTP 404)" in found["preview"]
     else:
         assert found["kind"] == "normal" and "::warning" in capsys.readouterr().err
+
+
+def test_protected_lines_shorten_worse_results_before_losing_moves(tmp_path):
+    api = live(tmp_path)
+    prev = last_week(api)
+    for doc in api["clients"].values():
+        for run in doc["runs"]:
+            run["complete"] = None
+    move = {**api["eips"]["stage_moves"][0], "date": SNAP_LIVE, "from": "Scheduled", "to": "Declined"}
+    for n, expected in [(1, "• Besu worse: engine, enginex, rlp, wirex"), (75, "20 worse results"), (400, "400 Scheduled → Declined")]:
+        api["eips"]["stage_moves"] = [{**move, "eip": str(7805 + i)} for i in range(n)]
+        found = digest.post(api, prev, NOW_LIVE)
+        for text in [found["preview"], found["fallback"]["text"]]:
+            assert len(digest.visible(text)) <= 1800 and max(map(len, text.splitlines())) <= 3000
+            assert "Scheduled → Declined" in text and expected in text
+
+
+def test_single_overlong_line_does_not_make_an_oversized_section():
+    parts = digest.chunks(["a", "x" * 6020, "b"])
+    assert all(len("\n".join(part)) <= 3000 for part in parts)
+    assert "".join("".join(part) for part in parts) == "a" + "x" * 6020 + "b"

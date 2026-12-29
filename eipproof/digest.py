@@ -649,11 +649,23 @@ def spec_changes(api, prev, now, limit=MAX_SPEC_COMMITS):
     return lines
 
 
-def change_lines(api, prev, now, with_tests=True, spec_limit=MAX_SPEC_COMMITS, per_commit=True):
+def worse_lines(lines, compact):
+    if not lines or not compact:
+        return lines
+    if compact == 2:
+        return [f'• {link(config.SITE_ROOT + "/", plural(len(lines), "worse result"))}']
+    by_client = {}
+    for line in lines:
+        client, simulator = line.split(":", 1)[0].rsplit(" ", 1)
+        by_client.setdefault(client, []).append(simulator)
+    return [f'{client} worse: {", ".join(simulators)}' for client, simulators in by_client.items()]
+
+
+def change_lines(api, prev, now, with_tests=True, spec_limit=MAX_SPEC_COMMITS, per_commit=True, compact=0):
     if not with_tests:
         return kept(stage_changes(api, prev, now))
     found = result_changes(prev, now)
-    return (kept(release_change(prev, now) + stage_changes(api, prev, now, per_commit) + found["worse"])
+    return (kept(release_change(prev, now) + stage_changes(api, prev, now, per_commit) + worse_lines(found["worse"], compact))
             + loose(found["better"], "better results") + loose(spec_changes(api, prev, now, spec_limit), "spec commits"))
 
 
@@ -707,8 +719,8 @@ def move_order(pair):
 def stage_group(pair, eips):
     start, end = pair
     names = ", ".join(f"EIP-{e}" for e in sorted(eips, key=eip_key))
-    if start == "Proposed" and not end and len(eips) > 3:
-        return f"{len(eips)} Proposed removed"
+    if (start == "Proposed" and not end and len(eips) > 3) or len(names) > MAX_VISIBLE // 2:
+        names = str(len(eips))
     change = f"{start} → {end}" if start and end else f"→ {end}" if end else f"{start} removed"
     return f"{names} {escape(change)}"
 
@@ -775,12 +787,12 @@ def failing_line(api):
     return f"Failing clients: {text}"
 
 
-def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True, release_links=True):
+def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True, release_links=True, compact=0):
     reason = reason or (NO_STATE if prev is None else reset_reason(prev, state(api)))
     if reason:
         return kept([reset_line(reason)]), recent_lines(api, spec_limit, per_commit, release_links), False
     now = state(api)
-    lines = change_lines(api, prev, now, spec_limit=spec_limit, per_commit=per_commit)
+    lines = change_lines(api, prev, now, spec_limit=spec_limit, per_commit=per_commit, compact=compact)
     quiet = not lines and full_results(api) and not source_problems(api) and all(prev[k] == now[k] for k in ("results", "pending", "behind", "stages"))
     return [], kept([since(prev) + ":"]) + (lines or kept(["• See current results below."])), quiet
 
@@ -791,8 +803,8 @@ def dropped_line(drops):
     return f'_Left out to fit Slack: {what}; {link(config.SITE_ROOT + "/", "see the site")}._'
 
 
-def detail(api, prev, reason, level):
-    note, changed, _ = what_changed(api, prev, reason, FEW_SPEC_COMMITS if level >= 2 else MAX_SPEC_COMMITS, level < 4, level < 5)
+def detail(api, prev, reason, level, compact=0):
+    note, changed, _ = what_changed(api, prev, reason, FEW_SPEC_COMMITS if level >= 2 else MAX_SPEC_COMMITS, level < 4, level < 5, compact)
     behind = behind_summary(api) if level >= 3 else behind_lines(api)
     title_line, release = title_lines(api)
     return (on("title", kept([title_line])) + on("changes", kept([release])) + on("notes", note) + on("changes", changed)
@@ -818,7 +830,20 @@ def compose(api, prev, spec_prs_failure, reason, fit, levels):
         lines = body(api, prev, reason, level) + last
         if fit(lines):
             return lines
-    return trimmed(detail(api, prev, reason, levels), last, fit, applied_drops(api, prev, reason, levels))
+    drops = applied_drops(api, prev, reason, levels)
+    for compact in range(3):
+        lines = trimmed(detail(api, prev, reason, levels, compact), last, fit, drops)
+        if fit(lines):
+            return lines
+    return protected_summary(api, lines, fit)
+
+
+def protected_summary(api, lines, fit):
+    essential = [row for row in lines if row[2] in ("title", "changes")]
+    summary = on("notes", kept([link(config.SITE_ROOT + "/", "See the site for client results and other details.")]))
+    if fit(essential + summary):
+        return essential + summary
+    raise ValueError("protected changes exceed the Slack message limit")
 
 
 def render(api, prev=None, spec_prs_failure=None, reason=None):
@@ -849,12 +874,16 @@ def fits(text):
     return len(text) <= MAX_RAW and len(visible(text)) <= MAX_VISIBLE
 
 
+def line_limits(lines):
+    return all(len(line) <= MAX_SECTION for line, _, _ in lines)
+
+
 def text_fits(lines):
-    return fits(lines_text(texts_of(lines)))
+    return line_limits(lines) and fits(lines_text(texts_of(lines)))
 
 
 def blocks_fit(api):
-    return lambda lines: len(visible(preview(blocks(header_text(api), lines)))) <= MAX_VISIBLE
+    return lambda lines: line_limits(lines) and len(visible(preview(blocks(header_text(api), lines)))) <= MAX_VISIBLE
 
 
 def trimmed(lines, last, fit, drops=()):
@@ -892,6 +921,12 @@ def meta_name(api):
 def chunks(lines, limit=MAX_SECTION):
     out, current = [], []
     for line in lines:
+        while len(line) > limit:
+            if current:
+                out.append(current)
+                current = []
+            out.append([line[:limit]])
+            line = line[limit:]
         if current and len("\n".join(current + [line])) > limit:
             out.append(current)
             current = []
