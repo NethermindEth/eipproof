@@ -22,6 +22,7 @@ def gh(repo, kind, ref):
     return f"{config.GITHUB}/{repo}/{kind}/{ref}"
 
 
+REPRODUCE_NOTE = "Built from the values recorded in the hive run; this site does not execute it."
 GLYPH = {"ok": "✓", "bad": "✕", "stale": "◷", "warn": "?", "none": "–", "edit": "–"}
 
 
@@ -1593,7 +1594,7 @@ def eips_doc(snap):
                      "behind": len(info["deltas"]) if info.get("pin") else None, "eels_todo": eels_item(eip, snap), "page": f'{config.SITE_URL}/{eip_href(eip)}',
                      "stage_commit": info.get("stage_commit"), "spec_commits": spec_commits(info)})
     return {"fork": config.FORK, "snapshot": snap["taken_at"], "source": snap.get("source", "live"), "newest_release": snap["newest_release"],
-            "meta": snap.get("meta"), "eips": rows}
+            "meta": snap.get("meta"), "stage_moves": snap.get("stage_moves"), "eips": rows}
 
 
 def failure_groups(results):
@@ -1632,11 +1633,7 @@ def reproduce_html(client, snap):
     what = f'{"EIP-" + group["eip"] + " " if group.get("eip") else ""}{group["test"]}'
     return (f'<section id="reproduce"><h3>Reproduce <span class="muted small">{E(sim_label(found["simulator"]))} failures of {E(what)}, '
             f'in a <a href="https://github.com/ethereum/hive">hive</a> checkout</span></h3><div class="cmd"><code>{E(found["reproduce"]["command"])}</code></div>'
-            f'<p class="muted small">{E(checked_text(found["reproduce"]["checked"]))}</p></section>')
-
-
-def checked_text(checked):
-    return f'A real hive run on {checked["date"]} checked a command of this form for {config.CLIENT_LABEL[checked["client"]]} only.'
+            f'<p class="muted small">{REPRODUCE_NOTE}</p></section>')
 
 
 def sim_label(simulator):

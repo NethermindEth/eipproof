@@ -78,7 +78,7 @@ def test_client_api_and_page_carry_the_command_with_what_was_checked():
     entry = render.client_runs("go-ethereum", snap)["runs"][0]
     assert entry["reproduce"] == {"command": FIXTURE["verified_command"], "group": GROUP, "checked": {"client": "go-ethereum", "date": "2026-12-29"}}
     html = render.reproduce_html("go-ethereum", snap)
-    assert "A real hive run on 2026-12-29 checked a command of this form for Geth only." in html
+    assert "Built from the values recorded in the hive run; this site does not execute it." in html
     assert "--sim.buildarg=tag=hegota-devnet-v1.0.0" in html
 
 
