@@ -90,7 +90,7 @@ Failures are compared on the same release. Older results, missing runs and unkno
 
 `eipproof.cli digest` prints the block preview. `--payload-out` and `--fallback-out` write Block Kit and plain text payloads. Both allow 1800 visible characters, plain text at most 3900 raw. Busy weeks shorten failure groups and spec detail, then summarize regressions by client or count. The webhook retries once as text only after HTTP 400, 403, 404, 410 or 413. Other errors and timeouts fail without retry or state update.
 
-The workflow checks the execution-specs tag (`--check-release`): a 404 produces a no-data notice, a network error a warning. Before delivery `digestcheck` checks the payload, links and claims against Hive, EIPs and execution-specs, with a five-minute limit. Check failures turn the job red after delivery, including in dry runs. Unavailable data also fails the job and never advances state. For local checks of such a notice use `eipproof.digestcheck --allow-unavailable`.
+The workflow checks the execution-specs tag (`--check-release`): a 404 produces a no-data notice, a network error a warning. Before delivery `digestcheck` checks the payload, links and claims against Hive, EIPs and execution-specs, with a five-minute limit. It uses public data without a GitHub login or token, comparing against snapshot commits where available. Failed checks (exit 1) and checks that could not run, e.g. network errors or expired Hive listing entries (exit 2 if nothing failed), are reported separately. Both turn the job red after delivery, including in dry runs. Unavailable data also fails the job and never advances state. For local checks of such a notice use `eipproof.digestcheck --allow-unavailable`.
 
 ## Check a client PR
 

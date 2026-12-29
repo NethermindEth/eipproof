@@ -130,6 +130,10 @@ jobs:
         env:
           CHECK_RESULT: ${{ steps.verify.outputs.result }}
         run: |
+          if [ "$CHECK_RESULT" = 2 ] || [ "$CHECK_RESULT" = 124 ]; then
+            echo "::error title=digestcheck::could not check all sources (exit $CHECK_RESULT)"
+            exit 1
+          fi
           if [ "$CHECK_RESULT" != 0 ]; then
             echo "::error title=digestcheck::verification exited with $CHECK_RESULT"
             exit 1

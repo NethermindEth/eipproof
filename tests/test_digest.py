@@ -1205,7 +1205,10 @@ def test_unsafe_failure_labels_and_urls_never_become_slack_syntax(tmp_path):
 
 @pytest.mark.parametrize("code", [404, 403, 500, None])
 def test_release_tag_preflight_only_blocks_definite_404(tmp_path, monkeypatch, capsys, code):
-    def lookup(url, timeout):
+    monkeypatch.setattr(digest.sources.time, "sleep", lambda seconds: None)
+
+    def lookup(request, timeout):
+        url = request.full_url
         assert url.endswith("/ethereum/execution-specs/git/ref/tags/tests-hegota-devnet%40v1.0.1")
         if code:
             raise digest.urllib.error.HTTPError(url, code, "error", None, None)

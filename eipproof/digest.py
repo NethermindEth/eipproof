@@ -10,7 +10,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from . import config
+from . import config, sources
 from .chain import release_short
 
 FORMAT = 2
@@ -1150,16 +1150,29 @@ def write_json(path, doc):
         f.write("\n")
 
 
-def tag_missing(tag):
-    url = f"https://api.github.com/repos/{config.EELS_REPO}/git/ref/tags/{quote(tag, safe='')}"
+def github_json(path):
+    url = f"https://api.github.com/repos/{config.EELS_REPO}/{path}"
+
+    def read():
+        with urllib.request.urlopen(urllib.request.Request(url, headers=sources.UA), timeout=15) as response:
+            return json.load(response)
+
     try:
-        with urllib.request.urlopen(url, timeout=15):
-            return False
-    except (OSError, http.client.HTTPException) as exc:
+        return sources.retried(read, tries=3, backoff=1)
+    except (OSError, http.client.HTTPException, ValueError) as exc:
         if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:
-            return True
-        print(f"::warning title=release tag::could not verify execution-specs tag ({type(exc).__name__})", file=sys.stderr)
-        return False
+            raise
+        raise OSError(f"GET {url} after three attempts: {sources.failure_text(exc)}") from exc
+
+
+def tag_missing(tag):
+    try:
+        github_json(f"git/ref/tags/{quote(tag, safe='')}")
+    except urllib.error.HTTPError:
+        return True
+    except OSError as exc:
+        print(f"::warning title=release tag::could not check execution-specs tag: {exc}", file=sys.stderr)
+    return False
 
 
 def main(args):

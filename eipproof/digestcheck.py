@@ -1,8 +1,10 @@
 import argparse
 import functools
 import html
+import http.client
 import json
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -66,6 +68,21 @@ KNOWN = [FEWER, TITLE, HEADER, CLIENT_LINE, CLEAN_LINE, GROUPS, CLIENTS_HEAD, BE
 class Report:
     def __init__(self):
         self.failures = 0
+        self.unchecked = 0
+
+    def unavailable(self, what, detail):
+        self.unchecked += 1
+        print(f"could not check {what}: {detail}")
+
+    def run(self, check, *args):
+        try:
+            check(*args)
+        except (OSError, http.client.HTTPException, subprocess.CalledProcessError) as exc:
+            self.unavailable(check.__name__, sources.failure_text(exc))
+
+    def result(self):
+        print(f"{self.failures} failed, {self.unchecked} could not check")
+        return 1 if self.failures else 2 if self.unchecked else 0
 
     def check(self, ok, what, detail):
         self.failures += not ok
@@ -79,14 +96,17 @@ def status_of(url):
             return r.status
     except urllib.error.HTTPError as e:
         return e.code
-    except OSError as e:
-        return type(e).__name__
+    except (OSError, http.client.HTTPException) as e:
+        return sources.failure_text(e)
 
 
 def check_links(text, report):
     for url in sorted({html.unescape(u) for u, _ in LINK.findall(text)}):
         code = status_of(url)
-        report.check(code == 200, "link", f"{code} {url}")
+        if not isinstance(code, int) or code >= 500 or code in (403, 408, 429):
+            report.unavailable("link", f"{code} {url}")
+        else:
+            report.check(code == 200, "link", f"{code} {url}")
 
 
 def result_file(run):
@@ -123,7 +143,11 @@ def check_count(api, client, sim, fails, total, report, cache, url=None, old=Non
                  f"digest {fails} failed, hive result JSON {real[0]}/{real[1]} ({result_file(run)})")
     if url is not None:
         report.check(f"suiteid={result_file(run)}" in url, f"{client} {sim} link", url)
-    release = index.release_from_simlog(sources.hive_simlog_head(run_simlog(run)))
+    log = run_simlog(run)
+    if not log:
+        report.unavailable(f"{client} {sim} release", f"{result_file(run)} no longer in the hive listing")
+        return
+    release = index.release_from_simlog(sources.hive_simlog_head(log))
     expected = run["release"] if old else api["eips"]["newest_release"]
     report.check(release == expected and (not old or release_short(release) == old), f"{client} {sim} release", f"sim log names {release}")
 
@@ -134,7 +158,7 @@ def listing_by_file():
 
 
 def run_simlog(run):
-    return listing_by_file()[result_file(run)]["simLog"]
+    return listing_by_file().get(result_file(run), {}).get("simLog")
 
 
 def check_coverage(api, client, sim, count, maximum, report, cache):
@@ -228,17 +252,23 @@ def check_images(text, api, report, cache):
         report.check(digest.image_devnet(image) == want, f"{client} image", f"digest {want}, hive result JSON {image}")
 
 
-def check_release(text, report):
+def check_release(text, api, report):
     lines = text.splitlines()
     tag = next((m.group(1) for line in lines if (m := TITLE_RELEASE.match(line))), None)
     new = next((m.group(1) for line in lines if (m := NEW_RELEASE.match(line))), None)
     if tag is None and new is None:
         return
-    newest = index.newest_release(sources.remote_tags(config.EELS_REPO))
+    newest = api["eips"]["newest_release"]
     if tag is not None:
-        report.check(tag == newest, "newest test release", f"digest {tag}, execution-specs tags {newest}")
+        report.check(tag == newest, "newest test release", f"digest {tag}, snapshot {newest}")
     if new is not None:
-        report.check(new == release_short(newest), "new test release", f"digest {new}, execution-specs tags {newest}")
+        report.check(new == release_short(newest), "new test release", f"digest {new}, snapshot {newest}")
+
+    release = next((r for r in digest.api_releases(api) or [] if r["tag"] == newest), {})
+    commit = api["eips"].get("release_commit") or release.get("commit")
+    if commit:
+        actual = digest.github_json(f"commits/{quote(newest, safe='')}")["sha"]
+        report.check(actual == commit, "release commit", f"snapshot {commit}, {newest} {actual}")
 
 
 def check_title(text, api, report):
@@ -278,8 +308,8 @@ def check_notification(note, api, report, cache):
                      "notification", note)
         return
     report.check(m.group(2) == digest.day(api["eips"]["snapshot"]), "notification day", f"digest {m.group(2)}, API {api['eips']['snapshot']}")
-    newest = index.newest_release(sources.remote_tags(config.EELS_REPO))
-    report.check(m.group(3) == newest, "notification release", f"digest {m.group(3)}, execution-specs tags {newest}")
+    newest = api["eips"]["newest_release"]
+    report.check(m.group(3) == newest, "notification release", f"digest {m.group(3)}, snapshot {newest}")
     for part in m.group(4).split(" · "):
         check_notification_part(part, api, report, cache)
 
@@ -354,7 +384,7 @@ def recent_section(text):
 def github_releases():
     found = {}
     for page in range(1, 11):
-        rows = sources.gh_api(f"repos/{config.EELS_REPO}/releases?per_page=100&page={page}")
+        rows = digest.github_json(f"releases?per_page=100&page={page}")
         found.update({r["tag_name"]: r for r in rows})
         if len(rows) < 100:
             break
@@ -388,16 +418,27 @@ def releases_in_window(span):
     return {tag for tag, r in github_releases().items() if tracked_release(tag) and span[0] <= digest.parse_time(r["created_at"]) <= span[1]}
 
 
-def stage_history(repo):
+def meta_ref(repo, api):
+    eips = api["eips"]
+    head = (eips.get("meta") or {}).get("head")
+    moves = eips.get("stage_moves")
+    if not head and moves:
+        head = max(moves, key=lambda move: digest.parse_time(move["date"]))["commit"]
+    if head and re.fullmatch(r"[0-9a-f]+", head):
+        return head
+    return sources.git(repo, "rev-list", "-1", f'--before={eips["snapshot"]}', config.EIPS_BRANCH).strip()
+
+
+def stage_history(repo, ref):
     path = f"EIPS/eip-{config.META_EIP}.md"
-    raw = sources.git(repo, "log", config.EIPS_BRANCH, "--format=%H%x09%cI", "--", path)
+    raw = sources.git(repo, "log", ref, "--format=%H%x09%cI", "--", path)
     rows = [line.split("\t") for line in raw.splitlines() if "\t" in line]
     return [(sha, date, index.meta_stages(sources.git(repo, "show", f"{sha}:{path}"))) for sha, date in rows]
 
 
-def stage_moves_in_window(repo, span):
+def stage_moves_in_window(repo, span, ref):
     found = []
-    history = stage_history(repo)
+    history = stage_history(repo, ref)
     for (sha, stamp, stages), (_, _, before) in zip(history, history[1:] + [(None, None, {})]):
         when = digest.parse_time(stamp)
         if not span[0] <= when <= span[1]:
@@ -427,8 +468,8 @@ def check_stage_group(key, group, remaining, report):
             remaining.remove(move)
 
 
-def check_window_moves(repo, lines, span, report):
-    remaining = stage_moves_in_window(repo, span)
+def check_window_moves(repo, lines, span, report, api):
+    remaining = stage_moves_in_window(repo, span, meta_ref(repo, api))
     for line in lines:
         if m := RECENT_STAGE.match(line):
             for group in m[4].split("; "):
@@ -444,7 +485,7 @@ def check_weekly_moves(text, api, report, prev):
     start = digest.parse_time(prev["snapshot"]) if prev else digest.parse_time(since[1] + "T00:00:00Z")
     span = start + timedelta(microseconds=1), digest.parse_time(api["eips"]["snapshot"])
     repo = sources.ensure_repo("EIPs.git", config.EIPS_REPO, f"+refs/heads/{config.EIPS_BRANCH}:refs/heads/{config.EIPS_BRANCH}")
-    check_window_moves(repo, text.splitlines(), span, report)
+    check_window_moves(repo, text.splitlines(), span, report, api)
 
 
 def check_recent_spec(repo, m, span, report):
@@ -488,23 +529,24 @@ def check_recent(text, api, report):
             report.check(False, "dated change", f"unrecognised line {line!r}")
     want = releases_in_window(span)
     report.check(releases == want, "test releases in window", f"digest {sorted(releases)}, GitHub releases {sorted(want)}")
-    check_window_moves(repo, lines, span, report)
+    check_window_moves(repo, lines, span, report, api)
     want = spec_commits_in_window(repo, api, span)
     report.check(len(specs) + more == len(want) and all(any(w.startswith(s) for w in want) for s in specs), "spec commits in window",
                  f"digest {len(specs)} shown + {more} more, {config.EIPS_REPO} {len(want)} not covered by the tests")
 
 
-def check_scope(text, report):
+def check_scope(text, api, report):
     m = next((m for line in text.splitlines() if (m := SCOPE.match(line))), None)
     if m is None:
         return
     repo = sources.ensure_repo("EIPs.git", config.EIPS_REPO, f"+refs/heads/{config.EIPS_BRANCH}:refs/heads/{config.EIPS_BRANCH}")
-    stages = index.meta_stages(sources.git(repo, "show", f"{config.EIPS_BRANCH}:EIPS/eip-{config.META_EIP}.md"))
+    ref = meta_ref(repo, api)
+    stages = index.meta_stages(sources.git(repo, "show", f"{ref}:EIPS/eip-{config.META_EIP}.md"))
     scheduled = sorted((e for e, s in stages.items() if s and s[0] == digest.SCOPE_STAGE), key=digest.eip_key)
     counted = sum(1 for s in stages.values() if s and s[0] == digest.COUNTED_STAGE)
     shown = [] if m.group(1) == "none" else [e.removeprefix("EIP-") for e in m.group(1).split(", ")]
-    report.check(shown == scheduled, "scheduled EIPs", f"digest {', '.join(shown) or 'none'}, EIP-{config.META_EIP} at {config.EIPS_BRANCH} {', '.join(scheduled) or 'none'}")
-    report.check(int(m.group(2)) == counted, "considered EIPs", f"digest {m.group(2)}, EIP-{config.META_EIP} at {config.EIPS_BRANCH} {counted}")
+    report.check(shown == scheduled, "scheduled EIPs", f"digest {', '.join(shown) or 'none'}, EIP-{config.META_EIP} at {ref} {', '.join(scheduled) or 'none'}")
+    report.check(int(m.group(2)) == counted, "considered EIPs", f"digest {m.group(2)}, EIP-{config.META_EIP} at {ref} {counted}")
 
 
 def saved_state_numbers(text, report):
@@ -538,22 +580,22 @@ def meta_stage(repo, ref, eip):
     return stages[0] if stages else None
 
 
-def check_stage_move(repo, eip, move, commit, report):
+def check_stage_move(repo, ref, eip, move, commit, report):
     target = None if move.startswith("dropped") else move.rsplit(" ", 1)[-1]
-    head = meta_stage(repo, config.EIPS_BRANCH, eip)
-    report.check(head == target, f"EIP-{eip} stage", f"digest {target}, EIP-{config.META_EIP} at {config.EIPS_BRANCH} {head}")
+    head = meta_stage(repo, ref, eip)
+    report.check(head == target, f"EIP-{eip} stage", f"digest {target}, EIP-{config.META_EIP} at {ref} {head}")
     if commit:
         before, after = meta_stage(repo, f"{commit}^", eip), meta_stage(repo, commit, eip)
         report.check(after == target and before != after, f"EIP-{eip} stage commit", f"{commit[:8]} moved it {before} -> {after}")
 
 
-def check_stage_line(repo, move, items, report):
+def check_stage_line(repo, ref, move, items, report):
     for item in items.split(", "):
         m = STAGE_EIP.match(item)
         if m is None:
             report.check(False, "stage move", f"unrecognised item {item!r}")
             continue
-        check_stage_move(repo, m.group(2) or m.group(3), html.unescape(move), m.group(1), report)
+        check_stage_move(repo, ref, m.group(2) or m.group(3), html.unescape(move), m.group(1), report)
 
 
 def check_spec(text, api, report):
@@ -566,9 +608,9 @@ def check_spec(text, api, report):
             base, head, eip, count = m.group(1), m.group(2), m.group(3), int(m.group(4))
             path = f"EIPS/eip-{eip}.md"
             real = len(sources.git(repo, "rev-list", f"{base}..{head}", "--", path).split())
-            newest = sources.git(repo, "log", "-1", "--format=%H", config.EIPS_BRANCH, "--", path).strip()
+            newest = digest.eip_rows(api)[eip]["head"]
             report.check(real == count, f"EIP-{eip} commits behind", f"digest {count}, {config.EIPS_REPO} {real} commits {base[:8]}..{head[:8]}")
-            report.check(newest == head, f"EIP-{eip} spec head", f"{config.EIPS_BRANCH} head of {path} is {newest[:8]}")
+            report.check(newest == head, f"EIP-{eip} spec head", f"snapshot head of {path} is {newest[:8]}")
         elif (m := BEHIND_SUMMARY.match(line)):
             eips, commits = behind_counts(repo, api)
             report.check((int(m.group(1)), int(m.group(2))) == (eips, commits), "tests behind spec", f"digest {m.group(1)} EIPs {m.group(2)} commits, {config.EIPS_REPO} {eips} EIPs {commits} commits")
@@ -577,7 +619,7 @@ def check_spec(text, api, report):
             real = sources.git(repo, "log", "-1", "--format=%s", commit).strip()
             report.check(real == subject or subject == f"commit {commit[:8]}", f"EIP-{eip} spec commit", f"{commit[:8]} subject {real!r}")
         elif (m := STAGE.match(line)):
-            check_stage_line(repo, m.group(1), m.group(2), report)
+            check_stage_line(repo, meta_ref(repo, api), m.group(1), m.group(2), report)
 
 
 def main(argv=None):
@@ -591,26 +633,28 @@ def main(argv=None):
     api, report, cache = digest.load(args.api), Report(), {}
     if " weekly · no current data" in text.splitlines()[0] or " weekly* · no current data" in text.splitlines()[0]:
         report.check(args.allow_unavailable, "availability", "no current data")
+    elif api.get("errors"):
+        report.unavailable("site API", "; ".join(api["errors"]))
+        return report.result()
     if payload is not None:
         check_payload(payload, report)
-        check_notification(payload["text"], api, report, cache)
-    check_links(text, report)
-    check_release(text, report)
-    check_clients(text, api, report, cache)
-    check_result_changes(text, api, report, cache)
-    check_images(text, api, report, cache)
-    check_spec(text, api, report)
-    check_title(text, api, report)
-    check_header(text, api, report)
-    check_devnet_links(text, api, report)
-    check_footer(text, api, report)
-    check_recent(text, api, report)
-    check_weekly_moves(text, api, report, digest.read_state(args.prev) if args.prev else None)
-    check_scope(text, report)
+        report.run(check_notification, payload["text"], api, report, cache)
+    report.run(check_links, text, report)
+    report.run(check_release, text, api, report)
+    report.run(check_clients, text, api, report, cache)
+    report.run(check_result_changes, text, api, report, cache)
+    report.run(check_images, text, api, report, cache)
+    report.run(check_spec, text, api, report)
+    report.run(check_title, text, api, report)
+    report.run(check_header, text, api, report)
+    report.run(check_devnet_links, text, api, report)
+    report.run(check_footer, text, api, report)
+    report.run(check_recent, text, api, report)
+    report.run(check_weekly_moves, text, api, report, digest.read_state(args.prev) if args.prev else None)
+    report.run(check_scope, text, api, report)
     saved_state_numbers(text, report)
     check_unrecognised(text, report)
-    print(f"{report.failures} failed")
-    return 1 if report.failures else 0
+    return report.result()
 
 
 if __name__ == "__main__":
