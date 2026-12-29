@@ -251,3 +251,17 @@ def test_checker_compares_old_run_totals_against_hive(monkeypatch):
         report = digestcheck.Report()
         digestcheck.check_clients(value, api, report, {})
         assert report.failures == expected
+
+
+def test_header_release_is_named_only_when_no_shown_run_is_older(capsys):
+    head = "*Failed tests*, newest hive run of each simulator"
+    api = fake_api()
+    for text, expected in [(f"{head}, on v1.0.0:", 0), (f"{head}:", 1)]:
+        report = digestcheck.Report()
+        digestcheck.check_clients(text, api, report, {})
+        assert report.failures == expected
+    api["eips"]["newest_release"] = "tests-hegota-devnet@v1.0.1"
+    for text, expected in [(f"{head}:", 0), (f"{head}, on v1.0.1:", 1)]:
+        report = digestcheck.Report()
+        digestcheck.check_clients(text, api, report, {})
+        assert report.failures == expected

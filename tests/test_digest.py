@@ -616,6 +616,13 @@ def test_client_on_an_old_release_gets_no_pass_claim(tmp_path):
     assert any(line.endswith(": ethrex") and line.startswith("*0 failed*") for line in lines)
 
 
+def test_header_names_the_release_only_when_every_shown_run_is_on_it(tmp_path):
+    head = "*Failed tests*, newest hive run of each simulator"
+    assert f"{head}, on v1.0.0:" in run_digest(live(tmp_path / "new"), None, digest.NO_STATE)[1]
+    text = run_digest(live(tmp_path / "old", old_release_runs), None, digest.NO_STATE)[1]
+    assert f"{head}:" in text and ", on v1.0.0" not in text
+
+
 def incomplete_runs(docs):
     docs["client/ethrex.json"]["runs"][3] = hive_run("wirex", 0, 0, complete=False)
     docs["client/reth.json"]["runs"][2] = hive_run("rlp", 0, 12000, complete=False)

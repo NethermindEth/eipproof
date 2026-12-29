@@ -31,7 +31,7 @@ CLEAN_LINE = re.compile(r"^\*0 failed\* in (.+): (.+)$")
 GROUPS = re.compile(r"^_(\w+) failures:_ (.+)$")
 GROUP_PART = re.compile(r"^(?:EIP-(\d+) )?`([^`]+)` (\d+)$")
 MORE_GROUPS = re.compile(r"^<[^|]+\|(\d+) more>$")
-CLIENTS_HEAD = re.compile(r"^\*Failed tests\*, newest hive run of each simulator, on (\S+):$")
+CLIENTS_HEAD = re.compile(r"^\*Failed tests\*, newest hive run of each simulator(?:, on (\S+))?:$")
 BEHIND = re.compile(r"^• <https://github\.com/ethereum/EIPs/compare/([0-9a-f]+)\.\.\.([0-9a-f]+)\|EIP-(\d+)>: (\d+) commits?$")
 BEHIND_SUMMARY = re.compile(r"^\*Tests behind spec\*: (\d+) EIPs?, (\d+) commits? for test authors to cover, <[^|]+\|list>$")
 STAGE = re.compile(r"^• Stage (.+?)(?:, by EIP-\d+ commit|, see <[^|]+\|EIP-\d+ log>)?: (.+)$")
@@ -206,7 +206,14 @@ def check_clients(text, api, report, cache):
                 for sim in m.group(1).split(", "):
                     check_count(api, LABELS[name], sim, 0, None, report, cache)
         elif (m := CLIENTS_HEAD.match(line)):
-            report.check(m.group(1) == release_short(api["eips"]["newest_release"]), "client results release", f"digest {m.group(1)}, API {api['eips']['newest_release']}")
+            check_head(api, m.group(1), report)
+
+
+def check_head(api, shown, report):
+    newest = api["eips"]["newest_release"]
+    older = digest.older_shown(api, [c for c in config.CLIENTS if digest.has_runs(api, c)], newest)
+    want = None if older else release_short(newest)
+    report.check(shown == want, "client results release", f"digest {shown or 'no release'}, API {newest}{', a shown run is on an older release' if older else ''}")
 
 
 def check_result_changes(text, api, report, cache):

@@ -7,7 +7,7 @@ _First post in this format: client results are compared from the next post._
 • 2026-12-26 EIP-8483 spec: <https://github.com/ethereum/EIPs/commit/7107043e00|Update EIP-8483: hegota-devnet-2 updates>
 • 2026-12-24 EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/ab15ef2300|Update EIP-8141: allow &lt;self&gt; deploy &amp; more>
 • 2026-12-22 EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/3c628d5200|Update EIP-8141: add forward compatibility section>
-*Failed tests*, newest hive run of each simulator, on v1.0.0:
+*Failed tests*, newest hive run of each simulator:
 *<https://nethermindeth.github.io/eipproof/client-go-ethereum.html|Geth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-2.json|2 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-2.json|2 enginex> · 0 rlp · 0 wirex
 _engine failures:_ EIP-8141 `test_invalid_tx_fields` 2
 *<https://nethermindeth.github.io/eipproof/client-reth.html|Reth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-7.json|7 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-7.json|7 enginex> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=rlp-6.json|6 rlp> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-439.json|439 wirex>

@@ -382,10 +382,19 @@ def clients_without_runs(api):
     return [c for c in config.CLIENTS if not has_runs(api, c)]
 
 
+def older_shown(api, clients, newest):
+    return any(run and run.get("complete") and not run_on_newest(run, newest) for c in clients for _, run in client_runs(api, c))
+
+
+def failed_head(api, clients, newest):
+    release = "" if older_shown(api, clients, newest) else f", on {escape(release_short(newest))}"
+    return f"*Failed tests*, newest hive run of each simulator{release}:"
+
+
 def client_lines(api, group_limit=MAX_GROUPS, reproduce=True):
     newest = api["eips"]["newest_release"]
     with_runs = [c for c in config.CLIENTS if has_runs(api, c)]
-    head = kept([f"*Failed tests*, newest hive run of each simulator, on {escape(release_short(newest))}:"] if with_runs else [])
+    head = kept([failed_head(api, with_runs, newest)] if with_runs else [])
     failing_first = sorted((c for c in with_runs if not client_clean(api, c, newest)),
                            key=lambda c: not client_failing(api, c))
     sections = []
