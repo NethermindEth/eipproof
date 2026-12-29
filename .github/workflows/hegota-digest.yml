@@ -30,6 +30,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -56,10 +58,14 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ -z "$SLACK_WEBHOOK_URL" ] || [ "$DRY_RUN" = true ]; then
-            echo "::notice title=dry run::not posted; SLACK_WEBHOOK_URL set: $([ -n "$SLACK_WEBHOOK_URL" ] && echo yes || echo no), dry_run: ${DRY_RUN:-false}"
+          if [ "$DRY_RUN" = true ]; then
             echo "posted=false" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if [ -z "$SLACK_WEBHOOK_URL" ]; then
+            echo "::error title=Slack::SLACK_WEBHOOK_URL is not set"
+            echo "posted=false" >> "$GITHUB_OUTPUT"
+            exit 1
           fi
           if ! form=$(bash .github/scripts/slack-post.sh "$RUNNER_TEMP/payload.json" "$RUNNER_TEMP/fallback.json"); then
             echo "posted=false" >> "$GITHUB_OUTPUT"
@@ -69,11 +75,22 @@ jobs:
           echo "posted=true" >> "$GITHUB_OUTPUT"
           echo "posted to Slack as $form" >> "$GITHUB_STEP_SUMMARY"
       - if: steps.post.outputs.posted == 'true'
+        env:
+          STATE_TOKEN: ${{ github.token }}
         run: |
           if [ ! -f "$RUNNER_TEMP/state.json" ]; then
             echo "state not saved, the digest wrote no state" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          export GIT_ASKPASS="$RUNNER_TEMP/askpass"
+          cat > "$GIT_ASKPASS" <<'SH'
+          #!/bin/sh
+          case "$1" in
+            Username*) echo x-access-token ;;
+            Password*) echo "$STATE_TOKEN" ;;
+          esac
+          SH
+          chmod 700 "$GIT_ASKPASS"
           for i in 1 2 3; do
             if git fetch -q --depth=1 origin "refs/heads/$DATA_BRANCH"; then
               git checkout -q -B "$DATA_BRANCH" FETCH_HEAD

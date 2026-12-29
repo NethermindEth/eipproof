@@ -66,13 +66,14 @@ def run_post(tmp_path, server, max_time="5"):
     return done
 
 
-def test_refused_blocks_are_posted_once_as_plain_text(tmp_path, webhook):
-    server = webhook(lambda kind: (400 if kind == "blocks" else 200, 0))
+@pytest.mark.parametrize("code", [400, 403, 404, 410, 413])
+def test_refused_blocks_are_posted_once_as_plain_text(tmp_path, webhook, code):
+    server = webhook(lambda kind: (code if kind == "blocks" else 200, 0))
     done = run_post(tmp_path, server)
     assert (done.returncode, done.stdout) == (0, "text\n")
     assert server.received == [(HOOK_PATH, "blocks"), (HOOK_PATH, "text")]
     assert server.accepted == ["text"]
-    assert "HTTP 400: invalid_blocks" in done.stderr
+    assert f"HTTP {code}: invalid_blocks" in done.stderr
 
 
 def test_accepted_blocks_are_posted_once(tmp_path, webhook):
@@ -136,3 +137,31 @@ def test_failed_verification_is_deferred_until_after_post_even_in_dry_run(tmp_pa
         (tmp_path / "mode.txt").write_text(mode)
         rc = subprocess.run(["bash", "-ec", steps[-1]["run"]], env={**env, "CHECK_RESULT": result}).returncode
         assert rc == (result != "0" or mode != "normal")
+
+
+@pytest.mark.parametrize("code", [301, 401, 429, 500, 502, 503])
+def test_other_responses_stop_without_plain_text(tmp_path, webhook, code):
+    server = webhook(lambda kind: (code if kind == "blocks" else 200, 0))
+    done = run_post(tmp_path, server)
+    assert done.returncode and "not sent again" in done.stderr
+    assert server.received == [(HOOK_PATH, "blocks")]
+
+
+def test_missing_webhook_fails_unless_dry_run(tmp_path):
+    post = next(s for s in workflow_steps() if s.get("id") == "post")
+    for flag in ("", "false", "true"):
+        output = tmp_path / (flag + "output")
+        env = dict(SLACK_WEBHOOK_URL="", DRY_RUN=flag, GITHUB_OUTPUT=str(output))
+        done = subprocess.run(["bash", "-ec", post["run"]], env=env, capture_output=True)
+        assert done.returncode == (flag != "true") and output.read_text() == "posted=false\n"
+
+
+def test_only_state_step_gets_push_credentials():
+    steps = workflow_steps()
+    assert steps[0]["with"]["persist-credentials"] is False
+    state = next(s for s in steps if "git push" in s.get("run", ""))
+    assert state["if"] == "steps.post.outputs.posted == 'true'"
+    token = "${{ github.token }}"
+    assert state["env"] == {"STATE_TOKEN": token} and str(steps).count(token) == 1
+    assert 'export GIT_ASKPASS=' in state["run"]
+    assert [line.strip() for line in state["run"].splitlines() if "STATE_TOKEN" in line] == ['Password*) echo "$STATE_TOKEN" ;;']

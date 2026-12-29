@@ -30,6 +30,8 @@ if [ "$sent" != 0 ]; then
 fi
 case "$status" in
   2??) echo "block payload posted (HTTP $status)" >&2; echo blocks; exit 0 ;;
+  400|403|404|410|413) ;;
+  *) echo "block payload HTTP $status; not sent again" >&2; exit 1 ;;
 esac
 echo "block payload refused (HTTP $status: $(answer_text)); posting the plain text form once" >&2
 
