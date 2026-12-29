@@ -607,6 +607,12 @@ def result_change(client, sim, prev_run, run):
         return "worse", f"• {name}: unknown result"
     if known_result(prev_run) and not run["complete"]:
         return "worse", f'• {name}: no complete run (was {prev_run["fails"]} failed)'
+    if prev_run.get("complete") and prev_run.get("fails") is not None and known_result(run):
+        before, after = prev_run.get("ntests"), run["ntests"]
+        if before is not None and abs(after - before) * 10 > before:
+            return "coverage", f'• {name}: {prev_run["fails"]} → {run["fails"]} failed, {before} → {after} tests'
+        if before is None:
+            return None
     if not known_result(prev_run) and known_result(run):
         return "better", f'• {name}: complete run again, {run["fails"]} failed'
     if known_result(run) and run["fails"] != prev_run["fails"]:
@@ -616,7 +622,7 @@ def result_change(client, sim, prev_run, run):
 
 
 def result_changes(prev, now):
-    found = {"worse": [], "better": []}
+    found = {"worse": [], "better": [], "coverage": []}
     for c in config.CLIENTS:
         old, new = prev["results"].get(c) or {}, now["results"].get(c) or {}
         for sim in config.SIMULATORS:
@@ -652,20 +658,22 @@ def spec_changes(api, prev, now, limit=MAX_SPEC_COMMITS):
 def worse_lines(lines, compact):
     if not lines or not compact:
         return lines
-    if compact == 2:
-        return [f'• {link(config.SITE_ROOT + "/", plural(len(lines), "worse result"))}']
-    by_client = {}
+    groups = {}
     for line in lines:
-        client, simulator = line.split(":", 1)[0].rsplit(" ", 1)
-        by_client.setdefault(client, []).append(simulator)
-    return [f'{client} worse: {", ".join(simulators)}' for client, simulators in by_client.items()]
+        name, result = line.split(": ", 1)
+        client, simulator = name.rsplit(" ", 1)
+        change = result.split(" (", 1)[0] if "→" not in result else "more failures"
+        groups.setdefault((client if compact == 1 else "", change), []).append(simulator)
+    if compact == 2:
+        return [f'• {len(sims)} runs: {change}' for (_, change), sims in groups.items()]
+    return [f'{client} {change}: {", ".join(sims)}' for (client, change), sims in groups.items()]
 
 
 def change_lines(api, prev, now, with_tests=True, spec_limit=MAX_SPEC_COMMITS, per_commit=True, compact=0):
     if not with_tests:
         return kept(stage_changes(api, prev, now))
     found = result_changes(prev, now)
-    return (kept(release_change(prev, now) + stage_changes(api, prev, now, per_commit) + worse_lines(found["worse"], compact))
+    return (kept(release_change(prev, now) + stage_changes(api, prev, now, per_commit) + worse_lines(found["worse"], compact) + found["coverage"])
             + loose(found["better"], "better results") + loose(spec_changes(api, prev, now, spec_limit), "spec commits"))
 
 

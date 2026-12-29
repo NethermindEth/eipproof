@@ -86,7 +86,7 @@ The first post, an old state format, or a change of fork, Hive group or release 
 
 `api/eips.json` includes 60 days of stage moves across all of EIP-8081, including untracked EIPs. If history is unavailable the post says so and weekly comparisons fall back to saved stages.
 
-Failures are compared on the same release. Older results, missing runs and unknown counts stay visible. A client running under 90% of the largest test count for the same simulator and release is listed separately. The short unchanged form requires complete current results for every simulator.
+Failures are compared on the same release. If test volume changes by more than 10% from the saved count, both totals are shown without classifying the change as better or worse. Missing runs stay distinct from increases in failures even in condensed summaries. Older results, missing runs and unknown counts stay visible. A client running under 90% of the largest test count for the same simulator and release is listed separately. The short unchanged form requires complete current results for every simulator.
 
 `eipproof.cli digest` prints the block preview. `--payload-out` and `--fallback-out` write Block Kit and plain text payloads. Both allow 1800 visible characters, plain text at most 3900 raw. Busy weeks shorten failure groups and spec detail, then summarize regressions by client or count. The webhook retries once as text only after HTTP 400, 403, 404, 410 or 413. Other errors and timeouts fail without retry or state update.
 

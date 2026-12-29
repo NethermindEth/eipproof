@@ -1231,7 +1231,7 @@ def test_protected_lines_shorten_worse_results_before_losing_moves(tmp_path):
         for run in doc["runs"]:
             run["complete"] = None
     move = {**api["eips"]["stage_moves"][0], "date": SNAP_LIVE, "from": "Scheduled", "to": "Declined"}
-    for n, expected in [(1, "• Besu worse: engine, enginex, rlp, wirex"), (75, "20 worse results"), (400, "400 Scheduled → Declined")]:
+    for n, expected in [(1, "• Besu no complete run: engine, enginex, rlp, wirex"), (75, "20 runs: no complete run"), (400, "400 Scheduled → Declined")]:
         api["eips"]["stage_moves"] = [{**move, "eip": str(7805 + i)} for i in range(n)]
         found = digest.post(api, prev, NOW_LIVE)
         for text in [found["preview"], found["fallback"]["text"]]:
@@ -1278,3 +1278,25 @@ def test_failed_state_fetch_stops_before_build(tmp_path):
     result = subprocess.run(["bash", "-e", "-c", script + build.split(".venv/bin/python")[0]],
                             env={**os.environ, "RUNNER_TEMP": str(tmp_path), "DATA_BRANCH": "data"}, capture_output=True, text=True)
     assert result.returncode != 0 and result.stdout.splitlines().count("fetch") == 3
+
+
+def test_changed_test_counts_are_not_improvements_or_regressions(tmp_path):
+    api = live(tmp_path)
+    prev = last_week(api)
+    run = api["clients"]["reth"]["runs"][-1]
+    run.update(ntests=41279, fails=200)
+    now = digest.state(api)
+    assert now["results"]["reth"][run["simulator"]]["ntests"] == 41279
+    for old, new in [(prev, now), (now, prev)]:
+        changes = digest.result_changes(old, new)
+        assert not changes["better"] and not changes["worse"]
+    assert "439 → 200 failed, 82518 → 41279 tests" in digest.post(api, prev, NOW_LIVE)["preview"]
+    del prev["results"]["reth"][run["simulator"]]["ntests"]
+    assert digest.post(api, prev, NOW_LIVE)["kind"] == "normal"
+
+
+def test_compact_changes_distinguish_missing_runs_from_more_failures():
+    lines = ["• Geth engine: 0 → 2 failed", "• Geth wirex: run missing"]
+    for level in (1, 2):
+        more, missing = digest.worse_lines(lines, level)
+        assert "more failures" in more and "run missing" in missing

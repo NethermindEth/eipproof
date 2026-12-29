@@ -39,7 +39,7 @@ BEHIND_SUMMARY = re.compile(r"^\*Tests behind spec\*: (\d+) EIPs?, (\d+) commits
 STAGE = re.compile(r"^• Stage (.+?)(?:, by EIP-\d+ commit|, see <[^|]+\|EIP-\d+ log>)?: (.+)$")
 STAGE_EIP = re.compile(r"^(?:<https://github\.com/ethereum/EIPs/commit/([0-9a-f]+)\|EIP-(\d+)>|EIP-(\d+))$")
 SPEC = re.compile(r"^• EIP-(\d+) spec: <https://github\.com/ethereum/EIPs/commit/([0-9a-f]+)\|([^>]+)>$")
-RESULT_CHANGE = re.compile(r"^• (\S+) (\w+): (?:\d+ → (\d+) failed|complete run again, (\d+) failed|no complete run \(was \d+ failed\))$")
+RESULT_CHANGE = re.compile(r"^• (\S+) (\w+): (?:\d+ → (\d+) failed(?:, \d+ → (\d+) tests)?|complete run again, (\d+) failed|no complete run \(was \d+ failed\))$")
 NEW_RELEASE = re.compile(r"^• New test release <[^|]+\|([^>]+)> \(was [^)]+\); client results are compared from the next post$")
 TITLE_RELEASE = re.compile(r"^Tests <[^|]+\|([^>]+)>$")
 IMAGES = re.compile(r"^\*Devnet\*: (?:<[^|>]+\|\S+ spec> · )?images under test: (\S+?)(?: · <[^|>]+\|test release tracker>)?$")
@@ -55,7 +55,7 @@ RECENT_SPEC = re.compile(r"^• (\d{4}-\d\d-\d\d) EIP-(\d+) spec: <https://githu
 MORE_SPEC = re.compile(r"^• <[^|]+\|(\d+) more spec commits?>$")
 SCOPE = re.compile(r"^\*Scheduled\*: (none|(?:EIP-\d+, )*EIP-\d+) · <[^|]+\|(\d+) Considered>$")
 SAVED_STATE = [re.compile(p) for p in (r"^\*Since \d{4}-\d\d-\d\d\*:$", r"^No changes since \d{4}-\d\d-\d\d\.$",
-                                         r"^• <[^|]+\|\d+ more spec commits?>$", r"^• <[^|]+\|\d+ worse results?>$", r"^_Comparison reset: .+\._$")]
+                                         r"^• <[^|]+\|\d+ more spec commits?>$", r"^• \d+ runs: (?:run missing|unknown result|no complete run|more failures)$", r"^_Comparison reset: .+\._$")]
 TEXT_ONLY = [re.compile(p) for p in (r"^_Left out to fit Slack: .+\._$", r"^(?:\*Devnet\*: )?<https://notes\.ethereum\.org/@ethpandaops/[^|]+\|\S+ spec>",
                                        r"^<https://github\.com/ethereum/execution-specs/issues/\d+\|test release tracker>$",
                                        r"^• <[^|]+\|[A-Za-z][\w-]*>: (?!\d).+$", r"^:warning: .+$",
@@ -235,8 +235,11 @@ def check_clients(text, api, report, cache):
 
 def check_result_changes(text, api, report, cache):
     for line in text.splitlines():
-        if (m := RESULT_CHANGE.match(line)) and m.group(1) in LABELS and (m.group(3) or m.group(4)):
-            check_run_result(api, LABELS[m.group(1)], m.group(2), int(m.group(3) or m.group(4)), report, cache)
+        if (m := RESULT_CHANGE.match(line)) and m.group(1) in LABELS and (m.group(3) or m.group(5)):
+            check_run_result(api, LABELS[m.group(1)], m.group(2), int(m.group(3) or m.group(5)), report, cache)
+            if m.group(4):
+                run = api_run(api, LABELS[m[1]], m[2])
+                report.check(run and run.get("ntests") == int(m[4]), "changed test count", line)
 
 
 def check_images(text, api, report, cache):
