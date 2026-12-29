@@ -18,6 +18,6 @@ _Fork stage moves could not be read._
 *Scheduled*: EIP-8141 · <https://nethermindeth.github.io/eipproof/|7 Considered>
 *Devnet*: images under test: bogota-devnet-2
 • Besu image: bogota-devnet-1
-_First post in this format: client results are compared from the next post._
+_First post in this format: waiting for fresh Hive results to start comparisons._
 EIP-8081 is Hegotá’s meta EIP.
 <https://nethermindeth.github.io/eipproof/|eipproof> · <https://nethermindeth.github.io/eipproof/changes.html|21 open spec PRs in ethereum/EIPs>

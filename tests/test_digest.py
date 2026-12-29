@@ -137,7 +137,7 @@ def test_legacy_api_without_runs_is_partial(tmp_path):
     api = digest.load(str(live_api(tmp_path)))
     assert digest.mode(api, NOW) == "partial"
     kind, text, new_state = digest.digest(api, None, NOW)
-    assert (kind, new_state) == ("partial", None)
+    assert kind == "partial" and new_state == {**digest.state(api), "results": {}}
     assert text == open(os.path.join(FIXTURES, "digest.golden.txt")).read()
 
 
@@ -282,7 +282,7 @@ def test_corrupt_prev_is_no_prev(tmp_path, capsys, monkeypatch, content, reason)
     prev.write_text(content)
     assert digest.saved_state(str(prev)) == (None, reason)
     cli.main(["digest", "--api", str(live_api(tmp_path)), "--prev", str(prev)])
-    expected = open(os.path.join(FIXTURES, "digest.blocks.golden.txt")).read().replace(digest.FIRST_POST, digest.reset_line(reason))
+    expected = open(os.path.join(FIXTURES, "digest.blocks.golden.txt")).read().replace(digest.reset_line(digest.NO_STATE, True), digest.reset_line(reason, True))
     assert capsys.readouterr().out == expected
 
 
@@ -1343,7 +1343,7 @@ def test_renamed_simulators_warn_instead_of_claiming_no_failures(tmp_path):
         found = digest.post(api, earlier, NOW_LIVE)
         assert found["kind"] == "partial" and ":warning:" in found["preview"]
         assert "no failures" not in found["payload"]["text"] and "no engine run" in found["preview"]
-        assert found["state"] is None or found["state"]["results"] == prev["results"]
+        assert found["state"]["results"] == (prev["results"] if earlier else {})
 
 
 def test_every_client_shows_each_simulator_even_with_partial_coverage(tmp_path):
@@ -1410,3 +1410,22 @@ def test_omitted_changes_count_the_original_lines(tmp_path):
     for text in (found["preview"], found["fallback"]["text"]):
         assert "_Changes since 2026-12-21 left out to fit Slack (60 lines)._" in text
         assert "*Failed tests*" in text and "*Since" not in text
+
+
+def test_old_format_and_hive_warning_start_without_a_result_baseline(tmp_path):
+    path = tmp_path / "prev.json"
+    digest.write_json(path, {"snapshot": SNAPSHOT, "cells": {}})
+    prev, reason = digest.saved_state(path)
+    assert reason == digest.OLD_FORMAT
+    api = live(tmp_path)
+    now = advance_week(api, 60, 4)
+    warning = digest.post(api, prev, now, reason)
+    assert warning["kind"] == "partial" and "waiting for fresh Hive results" in warning["preview"]
+    assert warning["state"] == {**digest.state(api), "results": {}}
+    digest.write_json(path, warning["state"])
+    now = advance_week(api, 53, 1)
+    recovered = digest.post(api, digest.read_state(path), now)
+    assert "*Since 2027-01-04*:" in recovered["preview"] and "Last 28 days" not in recovered["preview"]
+    assert "• Besu engine:" not in recovered["preview"] and recovered["state"] == digest.state(api)
+    now = advance_week(api, 20, 1)
+    assert "• Besu engine: 53 → 20 failed" in digest.post(api, recovered["state"], now)["preview"]

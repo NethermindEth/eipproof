@@ -677,8 +677,10 @@ def since(prev):
     return f'*Since {day(prev["snapshot"])}*'
 
 
-def reset_line(reason):
+def reset_line(reason, hive_unavailable=False):
     if reason in (NO_STATE, OLD_FORMAT):
+        if hive_unavailable:
+            return "_First post in this format: waiting for fresh Hive results to start comparisons._"
         return FIRST_POST
     return f"_Comparison reset: {escape(reason)}; client results not compared._"
 
@@ -788,7 +790,7 @@ def scope_line(api):
 def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True, release_links=True, compact=0):
     reason = reason or (NO_STATE if prev is None else reset_reason(prev, state(api)))
     if reason:
-        return kept([reset_line(reason)]), recent_lines(api, spec_limit, per_commit, release_links), False
+        return kept([reset_line(reason, bool(hive_warning(api)))]), recent_lines(api, spec_limit, per_commit, release_links), False
     now = state(api)
     lines = change_lines(api, prev, now, spec_limit=spec_limit, per_commit=per_commit, compact=compact)
     lines += release_warning(api)
@@ -1031,7 +1033,7 @@ def partial_state(api, prev):
 def carried_state(api, prev):
     now = state(api)
     if prev is None or reset_reason(prev, now):
-        return None
+        return {**now, "results": {}} if hive_warning(api) and not source_problems(api) else None
     if hive_warning(api):
         carry_results(now, prev)
     if spec_prs_problem(api):
