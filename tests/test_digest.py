@@ -651,6 +651,7 @@ def test_partial_with_live_data_matches_golden(tmp_path):
     golden("digest-partial.golden.txt", text)
     no_test_results(text)
     assert new_state["results"] == prev["results"] and new_state["behind"] == prev["behind"]
+    assert new_state["results_snapshot"] == prev["snapshot"]
 
 
 def test_unavailable_with_live_data_matches_golden(tmp_path):
@@ -1353,3 +1354,33 @@ def test_every_client_shows_each_simulator_even_with_partial_coverage(tmp_path):
         for client in config.CLIENTS:
             line = next(line for line in digest.visible(text).splitlines() if line.startswith(f"*{digest.label(client)}*:"))
             assert all(re.search(rf"\b{sim}\b", line) for sim in SIMS)
+
+
+def advance_week(api, fails, age):
+    snapshot = digest.parse_time(api["eips"]["snapshot"]) + timedelta(days=7)
+    api["eips"]["snapshot"] = api["status"]["snapshot"] = snapshot.isoformat()
+    for run in digest.configured_runs(api):
+        run["end"] = (snapshot - timedelta(days=age)).isoformat()
+    api["clients"]["besu"]["runs"][0]["fails"] = fails
+    return snapshot
+
+
+@pytest.mark.parametrize("stale, fresh", [(20, 20), (60, 53)])
+def test_hive_warning_defers_result_changes_until_fresh_runs(tmp_path, stale, fresh):
+    api = live(tmp_path)
+    baseline = digest.post(api, None, NOW_LIVE)["state"]
+    now = advance_week(api, stale, 4)
+    warning = digest.post(api, baseline, now)
+    assert warning["kind"] == "partial"
+    for text in (warning["preview"], warning["fallback"]["text"]):
+        assert "All Hive runs" in text and "• Besu engine:" not in text
+    carried = warning["state"]
+    assert carried["results"] == baseline["results"] and carried["results_snapshot"] == SNAP_LIVE
+    assert carried["snapshot"] == api["eips"]["snapshot"]
+    now = advance_week(api, fresh, 1)
+    recovered = digest.post(api, carried, now)
+    assert recovered["kind"] == "normal" and recovered["state"] == digest.state(api)
+    for text in (recovered["preview"], recovered["fallback"]["text"]):
+        assert "*Since 2027-01-04* (client results since 2026-12-28):" in text
+        assert ("• Besu engine: 53 → 20 failed" in text) == (fresh == 20)
+        assert "60 → 53" not in text

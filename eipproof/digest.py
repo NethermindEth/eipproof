@@ -667,7 +667,7 @@ def worse_lines(lines, compact):
 def change_lines(api, prev, now, with_tests=True, spec_limit=MAX_SPEC_COMMITS, per_commit=True, compact=0):
     if not with_tests:
         return kept(stage_changes(api, prev, now))
-    found = result_changes(prev, now) if configured_runs(api) else {"worse": [], "better": [], "coverage": []}
+    found = result_changes(prev, now) if not hive_warning(api) else {"worse": [], "better": [], "coverage": []}
     return (kept(release_change(prev, now) + stage_changes(api, prev, now, per_commit) + worse_lines(found["worse"], compact) + found["coverage"])
             + loose(found["better"], "better results") + loose(spec_changes(api, prev, now, spec_limit), "spec commits"))
 
@@ -791,8 +791,12 @@ def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True
     now = state(api)
     lines = change_lines(api, prev, now, spec_limit=spec_limit, per_commit=per_commit, compact=compact)
     lines += release_warning(api)
-    quiet = not lines and full_results(api) and not source_problems(api) and all(prev[k] == now[k] for k in ("results", "pending", "behind", "stages"))
-    return [], kept([since(prev) + ":"]) + (lines or kept(["• See current results below."])), quiet
+    heading = since(prev)
+    if prev.get("results_snapshot") and not hive_warning(api):
+        heading += f' (client results since {day(prev["results_snapshot"])})'
+    quiet = (not prev.get("results_snapshot") and not lines and full_results(api) and not source_problems(api)
+             and all(prev[k] == now[k] for k in ("results", "pending", "behind", "stages")))
+    return [], kept([heading + ":"]) + (lines or kept(["• See current results below."])), quiet
 
 
 def dropped_line(drops):
@@ -1005,11 +1009,18 @@ def partial_lines(api, prev, reason=None):
             + on("notes", kept([footer(api, spec_prs_problem(api))])))
 
 
+def carry_results(now, prev):
+    now["results"] = prev["results"]
+    if prev["results"]:
+        now["results_snapshot"] = prev.get("results_snapshot", prev["snapshot"])
+
+
 def partial_state(api, prev):
     if prev is None or reset_reason(prev, state(api)):
         return None
     now = state(api)
-    carried = {**now, "results": prev["results"], "newest_release": prev["newest_release"], "behind": prev["behind"]}
+    carry_results(now, prev)
+    carried = {**now, "newest_release": prev["newest_release"], "behind": prev["behind"]}
     return {**carried, "pending": prev["pending"]} if spec_prs_problem(api) else carried
 
 
@@ -1018,7 +1029,7 @@ def carried_state(api, prev):
     if prev is None or reset_reason(prev, now):
         return None
     if hive_warning(api):
-        now["results"] = prev["results"]
+        carry_results(now, prev)
     if spec_prs_problem(api):
         now["pending"] = prev["pending"]
     return now
@@ -1038,6 +1049,8 @@ def saved_state(path):
         return None, "the saved state was not taken from live data"
     try:
         parse_time(prev["snapshot"])
+        if "results_snapshot" in prev:
+            parse_time(prev["results_snapshot"])
     except (ValueError, AttributeError):
         return None, "the saved state could not be read"
     return prev, None
