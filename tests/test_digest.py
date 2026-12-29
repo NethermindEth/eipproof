@@ -1182,3 +1182,19 @@ def test_unreadable_releases_are_distinct_from_an_older_schema(tmp_path):
     found = digest.post(digest.load(str(path)), None, NOW_LIVE)
     assert found["kind"] == "normal" and "releases.json could not be read" in found["preview"]
     assert "Not in the site API" not in found["preview"]
+
+
+@pytest.mark.parametrize("url", [None, "file:///x", "http://", "https:///", "https://bad|<!channel>", "https://x>a", "http://a b", "https://x\ny"])
+def test_bad_link_renders_only_escaped_label(url):
+    assert digest.link(url, "<!here>&") == "&lt;!here&gt;&amp;"
+    assert digest.link("http://example.org", "a") == "<http://example.org|a>"
+
+
+def test_unsafe_failure_labels_and_urls_never_become_slack_syntax(tmp_path):
+    api = live(tmp_path)
+    api["clients"]["besu"]["runs"][0]["failure_groups"][0].update(eip="<!channel>", test="a`b")
+    api["eips"]["eips"][0]["eels_todo"]["diff_url"] = "https://example.org/x|<!channel>"
+    found = digest.post(api, None, NOW_LIVE)
+    assert "<!channel>" not in json.dumps(found) and "EIP-&lt;!channel&gt; `aʼb`" in found["preview"]
+    api["status"]["source_problems"] = [{"source": "hive", "url": "https://x.example/a>b|<!here>", "problem": "failed"}]
+    assert "<!here>" not in json.dumps(digest.post(api, None, NOW_LIVE))

@@ -188,6 +188,8 @@ def escape(text):
 
 
 def link(url, text):
+    if not isinstance(url, str) or not re.fullmatch(r"https?://[^/|<>\s?#][^|<>\s]*", url, re.I):
+        return escape(text)
     return f"<{url}|{escape(text)}>"
 
 
@@ -366,7 +368,8 @@ def client_line(api, client, newest, reproduce=True):
 
 def group_text(group):
     eip = f'EIP-{group["eip"]} ' if group.get("eip") else ""
-    return f'{eip}`{escape(str(group["test"]))}` {group["count"]}'
+    test = escape(group["test"]).replace("`", "ʼ")
+    return f'{escape(eip)}`{test}` {group["count"]}'
 
 
 def group_line(client, run, limit):
