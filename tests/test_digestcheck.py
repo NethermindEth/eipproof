@@ -128,7 +128,7 @@ def test_dated_section_compares_with_primary_sources_and_rejects_unknown_lines(m
     stub_eips(monkeypatch)
     monkeypatch.setattr(digestcheck, "github_releases", lambda: {"tests-hegota-devnet@v1.0.0": {"created_at": "2026-12-21T23:56:22Z", "published_at": "x"},
                                                                  "tests-hegota-devnet@v0.1.0": {"created_at": "2026-12-11T20:00:23Z", "published_at": "x"}})
-    monkeypatch.setattr(digestcheck, "last_stage_change", lambda repo, eip: ("c4f09a4fa8" + "0" * 30, digest.parse_time("2026-12-11T10:12:48Z")))
+    monkeypatch.setattr(digestcheck, "stage_history", lambda repo: [("c4f09a4fa8", "2026-12-11T10:12:48Z", {"8141": ["Scheduled"], "8015": ["Scheduled"]})])
     api = {**SNAP_API, "eips": {**SNAP_API["eips"], "eips": [{"eip": "8141"}, {"eip": "8015"}]}}
     text = ("*Last 28 days*:\n"
             f"• Test releases tests-hegota-devnet: <{RELEASE_URL}|v1.0.0> 2026-12-21\n"
@@ -214,3 +214,18 @@ def test_header_day_and_devnet_links_are_checked(monkeypatch, capsys):
     assert "FAIL test release tracker: https://github.com/ethereum/execution-specs/issues/4192" in out
     assert digestcheck.IMAGES.match(text.splitlines()[1]).group(1) == "hegota-devnet-1"
     assert report.failures == 2
+
+
+def test_checker_finds_missing_decline_even_without_a_tracked_row(monkeypatch, capsys):
+    stub_eips(monkeypatch)
+    before = "## Scheduled for Inclusion\n* EIP-7805\n## Proposed for Inclusion\n* EIP-8365"
+    after = "## Scheduled for Inclusion\n* EIP-8365\n## Declined for Inclusion\n* EIP-7805"
+    history = "c4f09a4fa8\t2026-12-11T10:12:48Z\n25b1952395\t2026-11-18T12:00:00Z"
+    monkeypatch.setattr(digestcheck.sources, "git", lambda repo, op, ref, *args: history if op == "log" else after if ref.startswith("c4f") else before)
+    prefix = "*Since 2026-12-08*:\n• 2026-12-11 <https://github.com/ethereum/EIPs/commit/c4f09a4fa8|EIP-8081 commit>: "
+    report = digestcheck.Report()
+    digestcheck.check_weekly_moves(prefix + "EIP-8365 → Scheduled", SNAP_API, report, None)
+    assert report.failures and "EIP-7805 Scheduled → Declined" in capsys.readouterr().out
+    report = digestcheck.Report()
+    digestcheck.check_weekly_moves(prefix + "EIP-7805 Scheduled → Declined; EIP-8365 Proposed → Scheduled", SNAP_API, report, None)
+    assert not report.failures

@@ -1,6 +1,7 @@
 *Hegotá weekly* · 2026-11-03 23:25 UTC
 Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-bogota-devnet%40v2.0.0|tests-bogota-devnet@v2.0.0>
 *Since 2026-10-27*:
+_Fork stage moves could not be read._
 • Stage added as Considered: EIP-4758
 • Stage Considered → Scheduled: EIP-8141
 • Stage dropped, was Considered: EIP-9999

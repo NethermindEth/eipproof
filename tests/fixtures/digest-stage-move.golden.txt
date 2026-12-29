@@ -1,7 +1,7 @@
 *Hegotá weekly* · 2026-12-28 23:04 UTC
 Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0|tests-hegota-devnet@v1.0.0>
 *Since 2026-12-21*:
-• Stage Considered → Scheduled, by EIP-8081 commit: <https://github.com/ethereum/EIPs/commit/e400af2800|EIP-8141>
+• 2026-12-28 <https://github.com/ethereum/EIPs/commit/e400af2800|EIP-8081 commit>: EIP-8141 Considered → Scheduled
 *Failed tests*, newest hive run of each simulator, on v1.0.0:
 *<https://nethermindeth.github.io/eipproof/client-go-ethereum.html|Geth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-2.json|2 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-2.json|2 enginex> · 0 rlp · 0 wirex
 _engine failures:_ EIP-8141 `test_invalid_tx_fields` 2

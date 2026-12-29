@@ -1,8 +1,6 @@
 Hegotá weekly · 2026-12-28
 Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0|tests-hegota-devnet@v1.0.0>
 *Since 2026-12-21*:
-• Stage dropped, was Considered: EIP-7666
-• Stage Considered → Scheduled, by EIP-8081 commit: <https://github.com/ethereum/EIPs/commit/c4f09a4f00|EIP-8483>
 • Reth engine: 5 → 7 failed
 • Besu wirex: 180 → 170 failed
 • EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/ab15ef2300|Update EIP-8141: allow &lt;self&gt; deploy &amp; more>

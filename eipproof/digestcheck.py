@@ -7,6 +7,7 @@ import sys
 import urllib.error
 import urllib.request
 from datetime import timedelta
+from itertools import zip_longest
 from urllib.parse import parse_qs, quote, urlparse
 
 from . import config, digest, index, render, sources
@@ -44,9 +45,9 @@ FOOTER = re.compile(r"^<[^|]+\|eipproof> · <[^|]+\|(?:(\d+) open spec PRs?|open
 RECENT_HEAD = re.compile(r"^\*Last (\d+) days\*:$")
 RECENT_RELEASES = re.compile(r"^• Test releases (\S+): (.+)$")
 RELEASE_PART = re.compile(r"^(?:<([^|>]+)\|([^>]+)>|(\S+)) (\d{4}-\d\d-\d\d)$")
-RECENT_STAGE = re.compile(r"^• (\d{4}-\d\d-\d\d) (?:<https://github\.com/ethereum/EIPs/commit/([0-9a-f]+)\|EIP-\d+ commit>|EIP-\d+ commit): (.+)$")
+RECENT_STAGE = re.compile(r"^• (\d{4}-\d\d-\d\d) (?:<https://github\.com/ethereum/EIPs/commit/([0-9a-f]+)\|EIP-\d+ commit>|([0-9a-f]{10})): (.+)$")
 GROUPED_STAGE = re.compile(r"^• (.+) by EIP-\d+, (\d{4}-\d\d-\d\d)(?: to (\d{4}-\d\d-\d\d))?$")
-STAGE_GROUP = re.compile(r"^((?:EIP-\d+, )*EIP-\d+) (?:→ (\w+)|(dropped from the fork))$")
+STAGE_GROUP = re.compile(r"^((?:EIP-\d+, )*EIP-\d+) (?:(\w+) )?(?:→ (\w+)|removed)$")
 RECENT_SPEC = re.compile(r"^• (\d{4}-\d\d-\d\d) EIP-(\d+) spec: <https://github\.com/ethereum/EIPs/commit/([0-9a-f]+)\|([^>]+)>$")
 MORE_SPEC = re.compile(r"^• <[^|]+\|(\d+) more spec commits?>$")
 SCOPE = re.compile(r"^\*Scheduled\*: (none|(?:EIP-\d+, )*EIP-\d+) · <[^|]+\|(\d+) Considered>$")
@@ -358,7 +359,6 @@ def releases_in_window(span):
     return {tag for tag, r in github_releases().items() if tracked_release(tag) and span[0] <= digest.parse_time(r["created_at"]) <= span[1]}
 
 
-@functools.cache
 def stage_history(repo):
     path = f"EIPS/eip-{config.META_EIP}.md"
     raw = sources.git(repo, "log", config.EIPS_BRANCH, "--format=%H%x09%cI", "--", path)
@@ -366,45 +366,56 @@ def stage_history(repo):
     return [(sha, date, index.meta_stages(sources.git(repo, "show", f"{sha}:{path}"))) for sha, date in rows]
 
 
-def last_stage_change(repo, eip):
+def stage_moves_in_window(repo, span):
+    found = []
     history = stage_history(repo)
-    for (sha, date, stages), (_, _, older) in zip(history, history[1:]):
-        if stages.get(eip) != older.get(eip):
-            return sha, digest.parse_time(date)
-    return (history[-1][0], digest.parse_time(history[-1][1])) if history and eip in history[-1][2] else (None, None)
-
-
-def stage_eips(group):
-    m = STAGE_GROUP.match(group)
-    if m is None:
-        return None, []
-    return (None if m.group(3) else m.group(2)), [e.removeprefix("EIP-") for e in m.group(1).split(", ")]
-
-
-def check_recent_stage(repo, groups, days, sha, span, report):
-    shown = set()
-    for group in groups.split("; "):
-        target, eips = stage_eips(html.unescape(group))
-        if not eips:
-            report.check(False, "stage move", f"unrecognised group {group!r}")
-        for eip in eips:
-            shown.add(eip)
-            head = meta_stage(repo, config.EIPS_BRANCH, eip)
-            commit, when = last_stage_change(repo, eip)
-            day = when.strftime("%Y-%m-%d") if when else None
-            ok = head == target and when is not None and days[0] <= day <= days[-1] and span[0] <= when <= span[1] and (sha is None or commit.startswith(sha))
-            report.check(ok, f"EIP-{eip} stage move", f"digest {target or 'dropped'} {'..'.join(days)}{' ' + sha if sha else ''}, "
-                         f"EIP-{config.META_EIP} at {config.EIPS_BRANCH} {head}, last stage change {commit and commit[:10]} {when}")
-    return shown
-
-
-def stage_moves_in_window(repo, api, span):
-    found = set()
-    for row in api["eips"]["eips"]:
-        when = last_stage_change(repo, row["eip"])[1]
-        if when is not None and span[0] <= when <= span[1]:
-            found.add(row["eip"])
+    for (sha, stamp, stages), (_, _, before) in zip(history, history[1:] + [(None, None, {})]):
+        when = digest.parse_time(stamp)
+        if not span[0] <= when <= span[1]:
+            continue
+        for eip in before.keys() | stages.keys():
+            old, new = set(before.get(eip, [])), set(stages.get(eip, []))
+            for start, end in zip_longest(sorted(old - new), sorted(new - old)):
+                found.append((sha[:10], when.date().isoformat(), eip, start, end))
     return found
+
+
+def check_stage_group(key, group, remaining, report):
+    if counted := re.fullmatch(r"(\d+) Proposed removed", group):
+        removed = [m for m in remaining if m[:2] == key and m[3:] == ("Proposed", None)]
+        report.check(len(removed) == int(counted[1]), "Proposed removals", f"{group}, history {len(removed)}")
+        for move in removed:
+            remaining.remove(move)
+        return
+    match = STAGE_GROUP.match(group)
+    if not match:
+        report.check(False, "stage move", f"unrecognised group {group!r}")
+        return
+    for eip in re.findall(r"EIP-(\d+)", match[1]):
+        move = (*key, eip, match[2], match[3])
+        report.check(move in remaining, f"EIP-{eip} stage move", f"{key[0]} {key[1]} {match[2] or 'added'} → {match[3] or 'removed'}")
+        if move in remaining:
+            remaining.remove(move)
+
+
+def check_window_moves(repo, lines, span, report):
+    remaining = stage_moves_in_window(repo, span)
+    for line in lines:
+        if m := RECENT_STAGE.match(line):
+            for group in m[4].split("; "):
+                check_stage_group((m[2] or m[3], m[1]), group, remaining, report)
+    missing = sorted(f"{sha} EIP-{eip} {start} → {end}" for sha, _, eip, start, end in remaining)
+    report.check(not missing, "stage moves in window", f"EIP-{config.META_EIP} history, missing {missing}")
+
+
+def check_weekly_moves(text, api, report, prev):
+    since = re.search(r"^(?:\*Since |No changes since )(\d{4}-\d\d-\d\d)", text, re.M)
+    if not since:
+        return
+    start = digest.parse_time(prev["snapshot"]) if prev else digest.parse_time(since[1] + "T00:00:00Z")
+    span = start + timedelta(microseconds=1), digest.parse_time(api["eips"]["snapshot"])
+    repo = sources.ensure_repo("EIPs.git", config.EIPS_REPO, f"+refs/heads/{config.EIPS_BRANCH}:refs/heads/{config.EIPS_BRANCH}")
+    check_window_moves(repo, text.splitlines(), span, report)
 
 
 def check_recent_spec(repo, m, span, report):
@@ -433,14 +444,12 @@ def check_recent(text, api, report):
     report.check(int(RECENT_HEAD.match(head).group(1)) == digest.WINDOW_DAYS, "dated window", f"digest {head}, {digest.WINDOW_DAYS} days to the snapshot {api['eips']['snapshot']}")
     span = digest.window(api)
     repo = sources.ensure_repo("EIPs.git", config.EIPS_REPO, f"+refs/heads/{config.EIPS_BRANCH}:refs/heads/{config.EIPS_BRANCH}")
-    releases, moves, specs, more = set(), set(), set(), 0
+    releases, specs, more = set(), set(), 0
     for line in lines:
         if (m := RECENT_RELEASES.match(line)):
             releases |= check_recent_releases(m.group(1), m.group(2), span, report)
-        elif (m := RECENT_STAGE.match(line)):
-            moves |= check_recent_stage(repo, m.group(3), [m.group(1)], m.group(2), span, report)
-        elif (m := GROUPED_STAGE.match(line)):
-            moves |= check_recent_stage(repo, m.group(1), [m.group(2), m.group(3) or m.group(2)], None, span, report)
+        elif RECENT_STAGE.match(line):
+            continue
         elif (m := RECENT_SPEC.match(line)):
             check_recent_spec(repo, m, span, report)
             specs.add(m.group(3))
@@ -450,8 +459,7 @@ def check_recent(text, api, report):
             report.check(False, "dated change", f"unrecognised line {line!r}")
     want = releases_in_window(span)
     report.check(releases == want, "test releases in window", f"digest {sorted(releases)}, GitHub releases {sorted(want)}")
-    want = stage_moves_in_window(repo, api, span)
-    report.check(moves == want, "stage moves in window", f"digest {sorted(moves)}, EIP-{config.META_EIP} history {sorted(want)}")
+    check_window_moves(repo, lines, span, report)
     want = spec_commits_in_window(repo, api, span)
     report.check(len(specs) + more == len(want) and all(any(w.startswith(s) for w in want) for s in specs), "spec commits in window",
                  f"digest {len(specs)} shown + {more} more, {config.EIPS_REPO} {len(want)} not covered by the tests")
@@ -547,6 +555,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m eipproof.digestcheck", description="check every link and number of a digest preview against its sources")
     p.add_argument("digest", help="Slack payload written by eipproof.cli digest --payload-out, or the text it prints")
     p.add_argument("--api", required=True, help="the site API the digest was made from, URL or directory")
+    p.add_argument("--prev", help="saved state for the exact start of a weekly comparison")
     args = p.parse_args(argv)
     text, payload = read_digest(args.digest)
     api, report, cache = digest.load(args.api), Report(), {}
@@ -564,6 +573,7 @@ def main(argv=None):
     check_devnet_links(text, api, report)
     check_footer(text, api, report)
     check_recent(text, api, report)
+    check_weekly_moves(text, api, report, digest.read_state(args.prev) if args.prev else None)
     check_scope(text, report)
     saved_state_numbers(text, report)
     check_unrecognised(text, report)

@@ -87,11 +87,11 @@ def test_same_input_gives_same_text_and_state():
     assert json.dumps(digest.state(a), sort_keys=True) == json.dumps(digest.state(b), sort_keys=True)
 
 
-def test_unchanged_week_is_quiet():
+def test_unknown_stage_history_is_not_quiet():
     api = digest.load(API)
     prev = digest.state(api)
     prev["snapshot"] = "2026-10-27T23:25:54Z"
-    assert digest.render(api, prev).splitlines()[1] == "No changes since 2026-10-27."
+    assert "stage moves could not be read" in digest.render(api, prev) and "No changes" not in digest.render(api, prev)
 
 
 def test_heading_names_the_date_of_the_saved_state():
@@ -491,6 +491,8 @@ def write_api(tmp_path, change=None):
     docs = live_docs()
     if change:
         change(docs)
+    docs["eips.json"]["stage_moves"] = [{**r["stage_commit"], "eip": r["eip"], "from": None if r["stage"] else "Considered",
+                                      "to": (r["stage"] or [None])[0]} for r in docs["eips.json"]["eips"] if r.get("stage_commit")]
     api = tmp_path / "live-api"
     for rel, doc in docs.items():
         (api / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -539,8 +541,7 @@ def test_busy_week_lists_worse_before_better_and_new_spec_commits(tmp_path):
     assert worse < better
     assert f"• EIP-8141 spec: <{EIPS}/commit/ab15ef2300|Update EIP-8141: allow &lt;self&gt; deploy &amp; more>" in lines
     assert not any("forward compatibility" in line for line in lines)
-    assert f"• Stage Considered → Scheduled, by EIP-8081 commit: <{EIPS}/commit/c4f09a4f00|EIP-8483>" in lines
-    assert "• Stage dropped, was Considered: EIP-7666" in lines
+    assert not any("• Stage " in line for line in lines)
 
 
 def test_quiet_week_matches_golden(tmp_path):
@@ -579,10 +580,11 @@ def test_hive_group_change_resets_the_comparison(tmp_path):
 def test_stage_move_alone_is_not_a_quiet_week(tmp_path):
     api = live(tmp_path)
     prev = last_week(api)
+    api["eips"]["stage_moves"][0].update({"from": "Considered", "date": SNAP_LIVE})
     prev["stages"]["8141"] = "Considered"
     kind, text, _ = run_digest(api, prev)
     golden("digest-stage-move.golden.txt", text)
-    assert text.splitlines()[2:4] == ["*Since 2026-12-21*:", f"• Stage Considered → Scheduled, by EIP-8081 commit: <{EIPS}/commit/e400af2800|EIP-8141>"]
+    assert text.splitlines()[2:4] == ["*Since 2026-12-21*:", f"• 2026-12-28 <{EIPS}/commit/e400af2800|EIP-8081 commit>: EIP-8141 Considered → Scheduled"]
 
 
 def test_new_release_on_the_same_line_skips_client_comparison(tmp_path):
@@ -668,6 +670,7 @@ def test_missing_new_fields_give_a_shorter_digest(tmp_path):
             row.pop("stage_commit", None)
         del docs["releases.json"]
     api = live(tmp_path, strip)
+    del api["eips"]["stage_moves"]
     prev = busy_prev(live(tmp_path / "prev"))
     kind, text, _ = run_digest(api, prev)
     assert kind == "normal"
@@ -755,6 +758,7 @@ def worst_case(docs):
 
 
 def worst_prev(api):
+    del api["eips"]["stage_moves"]
     prev = last_week(api)
     for eip in ("9100", "9101", "9102", "9103", "9104", "9105", "9106", "8141", "8483", "7851"):
         prev["stages"][eip] = "Considered" if eip.startswith("91") else "Proposed"
@@ -829,13 +833,13 @@ def test_worst_case_reset_keeps_releases_and_stage_moves_within_both_limits(tmp_
     lines = text.splitlines()
     protected = protected_lines(api, None, digest.NO_STATE, len(digest.DROPS))
     full = [(line, what) for line, what, _ in digest.body(api, None, digest.NO_STATE, 0)]
-    stage_lines = [line for line in protected if " by EIP-8081, 2026-12-" in line]
-    assert sum(line.count("EIP-") - 1 for line in stage_lines) == 10
+    stage_lines = [line for line in protected if re.match(r"• 2026-12-.. [0-9a-f]{10}: ", line)]
+    assert sum(line.count("EIP-") for line in stage_lines) == 10
     assert sum("|EIP-8081 commit>: " in line for line, _ in full) == 10
     assert sum(line.startswith("• Test releases ") for line in protected) == 1
     assert sum(line.count("|v") for line, _ in full if line.startswith("• Test releases ")) == 3
     assert sum(line.startswith("*<") and "*: " in line for line in protected) == 5
-    assert all(line in lines for line in protected)
+    assert all(digest.visible(line) in digest.visible(text) for line in protected)
     assert any(line.startswith("*Scheduled*: ") for line in lines)
     assert any(line.startswith("_Left out to fit Slack: ") and "spec commits" in line for line in lines)
     assert len(digest.LINK.findall(text)) == text.count("<") == text.count(">") == text.count("|")
@@ -906,7 +910,7 @@ def test_eip_dropped_from_the_fork_is_a_dated_stage_move_and_leaves_the_scope(tm
         row = docs["eips.json"]["eips"][3]
         row["stage_commit"] = {"commit": "d" * 40, "date": "2026-12-27T10:00:00Z", "url": f"{EIPS}/commit/{'d' * 40}", "subject": "s"}
     lines = run_digest(live(tmp_path, dropped), None, digest.NO_STATE)[1].splitlines()
-    assert f"• 2026-12-27 <{EIPS}/commit/dddddddddd|EIP-8081 commit>: EIP-8565 dropped from the fork" in lines
+    assert f"• 2026-12-27 <{EIPS}/commit/dddddddddd|EIP-8081 commit>: EIP-8565 Considered removed" in lines
     assert "*Scheduled*: EIP-8141, EIP-8483 · <https://nethermindeth.github.io/eipproof/|1 Considered>" in lines
 
 
@@ -1073,3 +1077,22 @@ def test_cli_writes_the_block_payload_and_the_text_fallback(tmp_path, capsys, mo
     assert json.loads(payload.read_text()) == json.loads(open(os.path.join(FIXTURES, "digest-first.payload.golden.json")).read())
     assert out == digest.preview(json.loads(payload.read_text())["blocks"])
     assert json.loads(fallback.read_text())["text"] == open(os.path.join(FIXTURES, "digest-first.golden.txt")).read()
+
+
+def test_scope_history_includes_untracked_reverted_moves_once_per_commit(tmp_path):
+    api = live(tmp_path)
+    prev = last_week(api)
+    move = {**api["eips"]["stage_moves"][1], "eip": "7805", "from": "Scheduled", "to": "Declined", "date": "2026-12-25T10:12:48Z"}
+    api["eips"]["stage_moves"] = [move, {**move, "eip": "8365", "from": "Proposed", "to": "Scheduled"}, move,
+                                  {**move, "from": "Declined", "to": "Scheduled", "date": SNAP_LIVE, "commit": "a" * 40},
+                                  {**move, "date": prev["snapshot"], "eip": "9001", "commit": "b" * 40}]
+    for previous in (None, prev):
+        text = run_digest(api, previous)[1]
+        assert text.count("EIP-7805") == 2
+        assert "EIP-7805 Scheduled → Declined; EIP-8365 Proposed → Scheduled" in text
+        assert "EIP-7805 Declined → Scheduled" in text
+        assert ("EIP-9001" in text) == (previous is None)
+    del api["eips"]["stage_moves"]
+    for previous in (None, prev):
+        text = run_digest(api, previous)[1]
+        assert "stage moves could not be read" in text and "no changes" not in text.lower()

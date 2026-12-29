@@ -38,7 +38,7 @@ LINK_DROPS = 4
 WINDOW_DAYS = 28
 SCOPE_STAGE = "Scheduled"
 COUNTED_STAGE = "Considered"
-DROPPED = "dropped from the fork"
+NO_MOVES = "_Fork stage moves could not be read._"
 
 
 def fetch(src, rel):
@@ -507,7 +507,10 @@ def stage_log_line(api):
 
 
 def stage_changes(api, prev, now, per_commit=True):
-    lines, linked = [], False
+    if api["eips"].get("stage_moves") is not None:
+        start = parse_time(prev["snapshot"]) + timedelta(microseconds=1)
+        return recent_stage_moves(api, (start, parse_time(now["snapshot"])), per_commit)
+    lines, linked = [NO_MOVES], False
     for move, eips in stage_moves(prev, now).items():
         has_commit = any(stage_url(api, e) for e in eips)
         linked = linked or has_commit
@@ -617,44 +620,36 @@ def recent_releases(api, span, linked=True):
     return [f'• Test releases {escape(name)}: {" · ".join(parts)}' for name, parts in lines.items()]
 
 
-def stage_word(row):
-    return (row.get("stage") or [DROPPED])[0]
+def move_order(pair):
+    start, end = pair
+    return (0 if start == SCOPE_STAGE else 1 if end == SCOPE_STAGE else 2, start or "~", end or "~")
 
 
-def recent_stage_commits(api, span):
-    found = {}
-    for row in api["eips"]["eips"]:
-        commit = row.get("stage_commit")
-        if isinstance(commit, dict) and re.fullmatch(r"[0-9a-f]{12,40}", str(commit.get("commit") or "")) and dated(commit.get("date"), span):
-            found.setdefault((parse_time(commit["date"]), commit["commit"]), {}).setdefault(stage_word(row), []).append(row["eip"])
-    return sorted(found.items(), reverse=True)
-
-
-def stage_group(stage, eips):
+def stage_group(pair, eips):
+    start, end = pair
     names = ", ".join(f"EIP-{e}" for e in sorted(eips, key=eip_key))
-    return f"{names} {DROPPED}" if stage == DROPPED else f"{names} → {stage}"
+    if start == "Proposed" and not end and len(eips) > 3:
+        return f"{len(eips)} Proposed removed"
+    change = f"{start} → {end}" if start and end else f"→ {end}" if end else f"{start} removed"
+    return f"{names} {escape(change)}"
 
 
 def recent_stage_moves(api, span, per_commit=True):
-    found = recent_stage_commits(api, span)
-    if not per_commit:
-        return stage_moves_by_stage(api, found)
-    return [f'• {day(when.isoformat())} {link(commit_link(sha), f"EIP-{meta_eip(api)} commit")}: '
-            f'{"; ".join(stage_group(stage, eips) for stage, eips in sorted(moves.items()))}'
-            for (when, sha), moves in found]
-
-
-def stage_moves_by_stage(api, found):
-    by_stage = {}
-    for (when, _), moves in found:
-        for stage, eips in moves.items():
-            by_stage.setdefault(stage, []).extend((when, e) for e in eips)
-    return [f'• {stage_group(stage, [e for _, e in rows])} by EIP-{meta_eip(api)}, {day_span(rows)}' for stage, rows in sorted(by_stage.items())]
-
-
-def day_span(rows):
-    days = sorted({when.strftime("%Y-%m-%d") for when, _ in rows})
-    return days[0] if len(days) == 1 else f"{days[0]} to {days[-1]}"
+    moves = api["eips"].get("stage_moves")
+    if moves is None:
+        return [NO_MOVES]
+    commits = {}
+    for move in moves:
+        if dated(move["date"], span):
+            key = parse_time(move["date"]), move["commit"]
+            groups = commits.setdefault(key, {})
+            groups.setdefault((move["from"], move["to"]), set()).add(move["eip"])
+    lines = []
+    for (when, sha), groups in sorted(commits.items(), reverse=True):
+        source = link(commit_link(sha), f"EIP-{meta_eip(api)} commit") if per_commit else sha[:10]
+        changes = "; ".join(stage_group(pair, groups[pair]) for pair in sorted(groups, key=move_order))
+        lines.append(f'• {when:%Y-%m-%d} {source}: {changes}')
+    return lines
 
 
 def recent_spec_commits(api, span, limit):
@@ -671,7 +666,6 @@ def recent_spec_commits(api, span, limit):
 def missing_facts(api):
     rows = api["eips"]["eips"]
     missing = ["test releases"] if api_releases(api) is None else []
-    missing += ["stage commits"] if not any("stage_commit" in r for r in rows) else []
     return missing + (["spec commits"] if not any("spec_commits" in r for r in rows) else [])
 
 
@@ -785,7 +779,10 @@ def trimmed(lines, last, fit, drops=()):
     while not fit(lines + cut_note(cut) + last) and any(what for _, what, _ in lines):
         lines, what = without_last_loose(lines)
         cut = cut if what in cut else cut + [what]
-    return lines + cut_note(cut) + last
+    result = lines + cut_note(cut) + last
+    if not fit(result) and fit is text_fits:
+        return [(LINK.sub(r"\1", line, count=1) if line.startswith("*<") else line, what, topic) for line, what, topic in result]
+    return result
 
 
 def cut_note(cut):
@@ -878,7 +875,7 @@ def partial_lines(api, prev, reason=None):
     warning += [f'• {link(p["url"], p["source"])}: {escape(p["problem"])}' for p in source_problems(api)]
     reason = reason or (NO_STATE if prev is None else reset_reason(prev, now))
     if reason:
-        changed, note = [], [reset_line(reason)]
+        changed, note = recent_stage_moves(api, window(api)), [reset_line(reason)]
     else:
         changed, note = [since(prev) + ":"] + ([line for line, _ in change_lines(api, prev, now, with_tests=False)] or ["• no stage changes"]), []
     return (on("title", kept([title(api)])) + on("warning", kept(warning)) + on("notes", kept(note)) + on("changes", kept(changed))
