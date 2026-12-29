@@ -279,3 +279,18 @@ def test_a_site_link_with_an_anchor_needs_that_id_on_the_page(monkeypatch, capsy
     assert "ok   anchor: #reproduce on https://nethermindeth.github.io/eipproof/client-reth.html" in out
     assert "FAIL anchor: #reproduce on https://nethermindeth.github.io/eipproof/client-besu.html" in out
     assert report.failures == 1
+
+
+def test_anchors_are_read_from_the_local_site_of_a_local_api(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(digestcheck, "status_of", lambda url: 200)
+    (tmp_path / "api").mkdir()
+    (tmp_path / "client-reth.html").write_text('<section id="reproduce"></section>')
+    (tmp_path / "client-besu.html").write_text('<section id="next"></section>')
+    report = digestcheck.Report()
+    digestcheck.check_links(f"{REPRODUCE} <https://nethermindeth.github.io/eipproof/client-besu.html#reproduce|reproduce>",
+                            report, digestcheck.local_site(str(tmp_path / "api")))
+    out = capsys.readouterr().out
+    assert f"ok   anchor: #reproduce on https://nethermindeth.github.io/eipproof/client-reth.html in {tmp_path}" in out
+    assert "FAIL anchor: #reproduce on https://nethermindeth.github.io/eipproof/client-besu.html" in out
+    assert report.failures == 1
+    assert digestcheck.local_site("https://nethermindeth.github.io/eipproof/api") is None

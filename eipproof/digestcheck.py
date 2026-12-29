@@ -2,6 +2,7 @@ import argparse
 import functools
 import html
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -90,13 +91,20 @@ def page_ids(url):
         return frozenset(re.findall(r'\bid="([^"]+)"', r.read().decode("utf-8", "replace")))
 
 
-def check_links(text, report):
+def local_ids(site, url):
+    path = os.path.join(site, url[len(config.SITE_ROOT) + 1:] or "index.html")
+    with open(path, encoding="utf-8") as f:
+        return frozenset(re.findall(r'\bid="([^"]+)"', f.read()))
+
+
+def check_links(text, report, site=None):
     for url in sorted({html.unescape(u) for u, _ in LINK.findall(text)}):
         code = status_of(url)
         report.check(code == 200, "link", f"{code} {url}")
         page, _, anchor = url.partition("#")
         if code == 200 and anchor and page.startswith(config.SITE_ROOT + "/"):
-            report.check(anchor in page_ids(page), "anchor", f"#{anchor} on {page}")
+            ids = local_ids(site, page) if site else page_ids(page)
+            report.check(anchor in ids, "anchor", f"#{anchor} on {page}" + (f" in {site}" if site else ""))
 
 
 def result_file(run):
@@ -597,6 +605,10 @@ def check_spec(text, api, report):
             check_stage_line(repo, m.group(1), m.group(2), report)
 
 
+def local_site(api):
+    return os.path.dirname(os.path.abspath(api)) if os.path.isdir(api) else None
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m eipproof.digestcheck", description="check every link and number of a digest preview against its sources")
     p.add_argument("digest", help="Slack payload written by eipproof.cli digest --payload-out, or the text it prints")
@@ -611,7 +623,7 @@ def main(argv=None):
     if payload is not None:
         check_payload(payload, report)
         check_notification(payload["text"], api, report, cache)
-    check_links(text, report)
+    check_links(text, report, local_site(args.api))
     check_release(text, report)
     check_clients(text, api, report, cache)
     check_result_changes(text, api, report, cache)
