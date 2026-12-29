@@ -125,15 +125,20 @@ def workflow_steps():
 def test_failed_verification_is_deferred_until_after_post_even_in_dry_run(tmp_path):
     steps = workflow_steps()
     check = next(s for s in steps if s.get("id") == "verify")
-    assert any("cli digest --check-release" in s.get("run", "") for s in steps[:steps.index(check)])
-    assert steps.index(check) < next(i for i, s in enumerate(steps) if s.get("id") == "post")
+    build = next(s for s in steps if s.get("id") == "build")
+    post = next(s for s in steps if s.get("id") == "post")
+    assert steps.index(build) < steps.index(check) < steps.index(post)
+    assert 'cli digest "${flags[@]}" --check-release' in build["run"]
+    assert build["run"].index("already-posted") < build["run"].index("ready=true")
+    assert build["env"]["DRY_RUN"] == "${{ inputs.dry_run }}" and "--dry-run" in build["run"]
     assert 'timeout 5m .venv/bin/python -m eipproof.digestcheck "$RUNNER_TEMP/payload.json"' in check["run"]
-    assert "if" not in check and "if" not in steps[-1]
+    assert check["if"] == post["if"] == steps[-1]["if"] == "steps.build.outputs.ready == 'true'"
+    assert "env" not in check
     env = dict(RUNNER_TEMP=str(tmp_path), GITHUB_OUTPUT=str(tmp_path / "output"), GITHUB_STEP_SUMMARY=str(tmp_path / "summary"))
     subprocess.run(["bash", "-ec", "timeout() { return 124; }\n" + check["run"]], env=env, check=True)
     assert (tmp_path / "output").read_text() == "result=124\n"
     assert steps[-1]["env"]["CHECK_RESULT"] == "${{ steps.verify.outputs.result }}"
-    for result, mode in [("124", "normal"), ("0", "unavailable"), ("0", "normal")]:
+    for result, mode in [("124", "normal"), ("2", "normal"), ("1", "normal"), ("0", "unavailable"), ("0", "normal")]:
         (tmp_path / "mode.txt").write_text(mode)
         rc = subprocess.run(["bash", "-ec", steps[-1]["run"]], env={**env, "CHECK_RESULT": result}).returncode
         assert rc == (result != "0" or mode != "normal")
