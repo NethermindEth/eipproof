@@ -162,7 +162,7 @@ def test_the_golden_payload_keeps_every_slack_limit(capsys):
     digestcheck.check_payload(json.load(open(PAYLOAD)), report)
     out = capsys.readouterr().out
     assert report.failures == 0
-    assert "ok   block count: 9 of at most 50" in out and "ok   visible length: " in out and "ok   section 1: " in out
+    assert "ok   block count: 10 of at most 50" in out and "ok   visible length: " in out and "ok   section 1: " in out
 
 
 def test_a_payload_over_a_slack_limit_fails(capsys):

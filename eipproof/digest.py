@@ -23,6 +23,7 @@ DROPS = ("failure groups after the first", f"spec commits after {FEW_SPEC_COMMIT
 WHOLE = {"failure groups": DROPS[0], "spec commits": DROPS[1], "tests behind spec": DROPS[2]}
 LINK = re.compile(r"<[^|>]+\|([^>]+)>")
 MAX_AGE = timedelta(hours=24)
+MAX_RUN_AGE = timedelta(days=3)
 MAX_AHEAD = timedelta(hours=1)
 PAGES_RUNS = f"https://github.com/{config.SELF_REPO}/actions/workflows/pages.yml"
 REQUIRED = {"eips": ("fork", "snapshot", "newest_release", "eips"), "changes": ("pending",),
@@ -182,7 +183,7 @@ def unavailable_reason(api, now):
 def mode(api, now):
     if unavailable_reason(api, now):
         return "unavailable"
-    return "partial" if source_problems(api) else "normal"
+    return "partial" if source_problems(api) or hive_warning(api) else "normal"
 
 
 def escape(text):
@@ -295,21 +296,39 @@ def failing(run):
     return run.get("complete") and (run.get("fails") or 0) > 0
 
 
-def clean(run, newest):
-    return run_on_newest(run, newest) and known_result(run) and run.get("fails") == 0
-
-
 def client_runs(api, client):
     by_sim = {run.get("simulator"): run for run in runs_of(api, client) or []}
     return [(sim, by_sim.get(sim)) for sim in simulators_of(api, client)]
 
 
-def has_runs(api, client):
-    return runs_of(api, client) is not None
+def run_age(api, run):
+    try:
+        age = parse_time(api["eips"]["snapshot"]) - parse_time(run.get("end"))
+    except (ValueError, AttributeError, TypeError, OverflowError):
+        return "age unknown"
+    if age < timedelta(0):
+        return "age unknown"
+    return f"{age_text(age)} old" if age > MAX_RUN_AGE else None
+
+
+def configured_runs(api):
+    return [run for client in config.CLIENTS for _, run in client_runs(api, client) if run]
+
+
+def hive_warning(api):
+    runs = configured_runs(api)
+    if not runs:
+        return "No Hive runs match the configured simulators."
+    ages = [run_age(api, run) for run in runs]
+    if all(ages):
+        if "age unknown" in ages:
+            return "No Hive run has a confirmed recent end time."
+        return f"All Hive runs are over {MAX_RUN_AGE.days} days old."
+    return None
 
 
 def client_failing(api, client):
-    return has_runs(api, client) and any(run and failing(run) for _, run in client_runs(api, client))
+    return any(run and failing(run) for _, run in client_runs(api, client))
 
 
 def fewer_tests(api, run):
@@ -322,12 +341,8 @@ def fewer_tests(api, run):
 
 def full_results(api):
     newest = api["eips"]["newest_release"]
-    return all(run and known_result(run) and run_on_newest(run, newest) and not fewer_tests(api, run)
+    return all(run and known_result(run) and run_on_newest(run, newest) and not fewer_tests(api, run) and not run_age(api, run)
                for client in config.CLIENTS for _, run in client_runs(api, client))
-
-
-def client_clean(api, client, newest):
-    return has_runs(api, client) and all(run and clean(run, newest) and not fewer_tests(api, run) for _, run in client_runs(api, client))
 
 
 def primary_run(api, client):
@@ -340,29 +355,28 @@ def run_link(run):
     return run["url"].split("&suitename=", 1)[0]
 
 
-def run_part(sim, run, newest, maximum=None):
+def run_part(api, sim, run, newest):
     name = sim_name(sim)
     if run is None:
         return f"no {name} run"
+    age = run_age(api, run)
+    suffix = f" ({age})" if age else ""
     if not run.get("complete"):
-        return f"no complete {name} run"
+        return f"no complete {name} run" + suffix
+    maximum = fewer_tests(api, run)
     old = not run_on_newest(run, newest)
     count = run["fails"] if known_result(run) else "unknown result"
-    text = f"{count} {name}"
+    total = f'/{run["ntests"]}' if known_result(run) else ""
+    text = f"{count}{total} {name}"
     if old:
         text += f' ({release_short(run.get("release") or "unknown release")})'
     if maximum:
         text += f' ({run["ntests"]} of {maximum} tests)'
-    return link(run_link(run), text) if count or old or maximum else text
-
-
-def coverage_line(api, client, newest):
-    parts = [run_part(sim, run, newest, maximum) for sim, run in client_runs(api, client) if (maximum := fewer_tests(api, run))]
-    return [f'{label(client)} ran fewer tests: {" · ".join(parts)}'] if parts else []
+    return (link(run_link(run), text) if count or old or maximum else text) + suffix
 
 
 def client_line(api, client, newest, reproduce=True):
-    parts = [run_part(sim, run, newest) for sim, run in client_runs(api, client)]
+    parts = [run_part(api, sim, run, newest) for sim, run in client_runs(api, client)]
     if reproduce and client_failing(api, client) and has_command(api, client):
         parts.append(link(client_page(client) + "#reproduce", "reproduce"))
     return f'*{link(client_page(client), label(client))}*: {" · ".join(parts)}'
@@ -392,38 +406,17 @@ def loose(lines, what):
     return [(line, what) for line in lines]
 
 
-def clients_without_runs(api):
-    return [c for c in config.CLIENTS if not has_runs(api, c)]
-
-
 def client_lines(api, group_limit=MAX_GROUPS, reproduce=True):
     newest = api["eips"]["newest_release"]
-    with_runs = [c for c in config.CLIENTS if has_runs(api, c)]
-    head = kept([f"*Failed tests*, newest hive run of each simulator, on {escape(release_short(newest))}:"] if with_runs else [])
-    failing_first = sorted((c for c in with_runs if not client_clean(api, c, newest)),
-                           key=lambda c: not client_failing(api, c))
-    sections = []
-    for c in failing_first:
-        lines = coverage_line(api, c, newest)
-        if not all(run and clean(run, newest) for _, run in client_runs(api, c)):
-            lines.insert(0, client_line(api, c, newest, reproduce))
-        groups = group_line(c, primary_run(api, c), group_limit)
-        sections.append((f"client {c}", kept(lines) + loose(groups, "failure groups")))
-    sections.append(("clean", clean_lines(api, newest)))
-    sections[0] = (sections[0][0], head + sections[0][1])
-    return [line for name, pairs in sections for line in on(name, pairs)]
-
-
-def clean_lines(api, newest):
-    lines = []
-    clean_clients = [c for c in config.CLIENTS if client_clean(api, c, newest)]
-    if clean_clients:
-        sims = sorted({sim_name(s) for c in clean_clients for s in simulators_of(api, c)})
-        lines.append(f"*0 failed* in {', '.join(sims)}: {', '.join(label(c) for c in clean_clients)}")
-    missing = clients_without_runs(api)
-    if missing:
-        lines.append(f"_Hive runs missing from the site API: {', '.join(label(c) for c in missing)}_")
-    return kept(lines)
+    warning = hive_warning(api)
+    lines = on("warning", kept([f":warning: {warning}"])) if warning else []
+    head = kept([f"*Failed tests*, newest hive run of each simulator, on {escape(release_short(newest))}:"])
+    for client in sorted(config.CLIENTS, key=lambda c: not client_failing(api, c)):
+        result = client_line(api, client, newest, reproduce)
+        groups = group_line(client, primary_run(api, client), group_limit) if group_limit else []
+        lines += on(f"client {client}", head + kept([result]) + loose(groups, "failure groups"))
+        head = []
+    return lines
 
 
 def on(topic, pairs):
@@ -513,7 +506,9 @@ def footer(api, spec_prs_failure):
     if spec_prs_failure:
         return f'{site} · {link(spec_prs_failure["url"], "open spec PR list could not be read")}'
     count = len(state(api)["pending"])
-    return f'{site} · {link(config.SITE_ROOT + "/changes.html", plural(count, "open spec PR"))}'
+    repos = sorted({str(p["repo"]) for p in api["changes"]["pending"]})
+    where = " in " + ", ".join(repos) if repos else ""
+    return f'{site} · {link(config.SITE_ROOT + "/changes.html", plural(count, "open spec PR") + where)}'
 
 
 def title(api):
@@ -672,7 +667,7 @@ def worse_lines(lines, compact):
 def change_lines(api, prev, now, with_tests=True, spec_limit=MAX_SPEC_COMMITS, per_commit=True, compact=0):
     if not with_tests:
         return kept(stage_changes(api, prev, now))
-    found = result_changes(prev, now)
+    found = result_changes(prev, now) if configured_runs(api) else {"worse": [], "better": [], "coverage": []}
     return (kept(release_change(prev, now) + stage_changes(api, prev, now, per_commit) + worse_lines(found["worse"], compact) + found["coverage"])
             + loose(found["better"], "better results") + loose(spec_changes(api, prev, now, spec_limit), "spec commits"))
 
@@ -789,15 +784,6 @@ def scope_line(api):
     return f'*{SCOPE_STAGE}*: {names} · {link(config.SITE_ROOT + "/", f"{counted} {COUNTED_STAGE}")}'
 
 
-def failing_line(api):
-    clients = failing_clients(api)
-    missing = clients_without_runs(api)
-    text = ", ".join(link(client_page(c), label(c)) for c in clients) if clients else "none"
-    if missing:
-        text += f"; hive runs missing for {', '.join(label(c) for c in missing)}"
-    return f"Failing clients: {text}"
-
-
 def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True, release_links=True, compact=0):
     reason = reason or (NO_STATE if prev is None else reset_reason(prev, state(api)))
     if reason:
@@ -836,8 +822,11 @@ def body(api, prev, reason, level):
 
 def compose(api, prev, spec_prs_failure, reason, fit, levels):
     if what_changed(api, prev, reason)[2]:
-        return quiet_lines(api, prev)
-    last = on("notes", kept([footer(api, spec_prs_failure)]))
+        quiet = quiet_lines(api, prev)
+        if fit(quiet):
+            return quiet
+    meta = f"EIP-{meta_eip(api)} is {escape(meta_name(api))}’s meta EIP."
+    last = on("notes", kept([meta, footer(api, spec_prs_failure)]))
     for level in range(levels + 1):
         lines = body(api, prev, reason, level) + last
         if fit(lines):
@@ -851,10 +840,14 @@ def compose(api, prev, spec_prs_failure, reason, fit, levels):
 
 
 def protected_summary(lines, fit):
-    essential = [row for row in lines if row[2] in ("title", "changes")]
-    summary = on("notes", kept([link(config.SITE_ROOT + "/", "See the site for client results and other details.")]))
+    essential = [row for row in lines if row[2] in ("title", "changes", "warning") or row[2].startswith("client ")]
+    summary = on("notes", kept([link(config.SITE_ROOT + "/", "See the site for other details.")]))
     if fit(essential + summary):
         return essential + summary
+    clients = [row for row in essential if row[2] != "changes"]
+    summary = on("notes", kept([link(config.SITE_ROOT + "/", "See the site for changes and other details.")]))
+    if fit(clients + summary):
+        return clients + summary
     raise ValueError("protected changes exceed the Slack message limit")
 
 
@@ -867,7 +860,7 @@ def render_blocks(api, prev=None, spec_prs_failure=None, reason=None):
 
 
 def quiet_lines(api, prev):
-    return on("title", kept([title(api)])) + on("changes", kept([f'No changes since {day(prev["snapshot"])}.'])) + on("clients", kept([failing_line(api)]))
+    return on("title", kept([title(api)])) + on("changes", kept([f'No changes since {day(prev["snapshot"])}.'])) + client_lines(api, 0, False)
 
 
 def texts_of(lines):
@@ -905,7 +898,7 @@ def trimmed(lines, last, fit, drops=()):
         cut = cut if what in cut else cut + [what]
     result = lines + cut_note(cut) + last
     if not fit(result) and fit is text_fits:
-        return [(LINK.sub(r"\1", line, count=1) if line.startswith("*<") else line, what, topic) for line, what, topic in result]
+        return [(LINK.sub(r"\1", line) if line.startswith("*<") else line, what, topic) for line, what, topic in result]
     return result
 
 
@@ -1020,10 +1013,15 @@ def partial_state(api, prev):
     return {**carried, "pending": prev["pending"]} if spec_prs_problem(api) else carried
 
 
-def spec_prs_only_state(api, prev):
-    if prev is None or reset_reason(prev, state(api)):
+def carried_state(api, prev):
+    now = state(api)
+    if prev is None or reset_reason(prev, now):
         return None
-    return {**state(api), "pending": prev["pending"]}
+    if hive_warning(api):
+        now["results"] = prev["results"]
+    if spec_prs_problem(api):
+        now["pending"] = prev["pending"]
+    return now
 
 
 def saved_state(path):
@@ -1054,11 +1052,11 @@ def message(api, prev, now, reason=None):
     if kind == "unavailable":
         lines = unavailable_lines(api, now)
         return kind, lines, lines, None, header_text(api, "no current data")
-    if kind == "partial" and not only_spec_prs_failed(api):
+    if kind == "partial" and source_problems(api) and not only_spec_prs_failed(api):
         lines = partial_lines(api, prev, reason)
         return kind, lines, lines, partial_state(api, prev), header_text(api)
     failure = spec_prs_problem(api)
-    new_state = state(api) if kind == "normal" else spec_prs_only_state(api, prev)
+    new_state = state(api) if kind == "normal" else carried_state(api, prev)
     return (kind, compose(api, prev, failure, reason, text_fits, len(DROPS)), render_blocks(api, prev, failure, reason),
             new_state, header_text(api))
 
@@ -1114,29 +1112,36 @@ def notification(api, kind, prev, now, reason=None):
         return f"{name} weekly · no current data · :warning: {escape(without_urls(unavailable_reason(api, now)))}"
     eips = api["eips"]
     parts = [f"{name} weekly · {day(eips['snapshot'])}", escape(eips['newest_release'])]
-    if kind == "partial" and not only_spec_prs_failed(api):
+    if kind == "partial" and source_problems(api) and not only_spec_prs_failed(api):
         names = ", ".join(escape(p["source"]) for p in source_problems(api))
         return " · ".join(parts + [f":warning: test results left out, a source failed: {names}"])
     if what_changed(api, prev, reason)[2]:
         parts.append(f'no changes since {day(prev["snapshot"])}')
-    parts.append(clients_note(api))
+    if warning := hive_warning(api):
+        parts.append(f":warning: {warning}")
+    else:
+        parts.append(clients_note(api))
     if spec_prs_problem(api):
         parts.append(":warning: open spec PR list could not be read")
     return " · ".join(parts)
 
 
-def first_failing(api, client):
-    return next((sim, run) for sim, run in client_runs(api, client) if run and failing(run))
+def most_failures(api, client):
+    return max((run for _, run in client_runs(api, client) if run and failing(run)), key=lambda run: run["fails"])
 
 
 def clients_note(api):
     newest = api["eips"]["newest_release"]
     failing_now = failing_clients(api)
-    runs = [r for c in config.CLIENTS for _, r in client_runs(api, c) if r]
+    runs = configured_runs(api)
     notes = []
     if failing_now:
-        counts = ((c, first_failing(api, c)) for c in failing_now)
-        notes.append("failing: " + ", ".join(f'{label(c)} {run["fails"]} {sim_name(sim)}' for c, (sim, run) in counts))
+        counts = ((c, most_failures(api, c)) for c in failing_now)
+        notes.append("failing: " + ", ".join(f'{label(c)} {run["fails"]} {sim_name(run["simulator"])}' for c, run in counts))
+    if any(run_age(api, r) for r in runs):
+        notes.append("some runs old or undated")
+    if not any(known_result(r) for r in runs):
+        notes.append("no known results")
     if any(r.get("release") and not run_on_newest(r, newest) for r in runs):
         notes.append("some runs on an older release")
     if any(fewer_tests(api, r) for r in runs):

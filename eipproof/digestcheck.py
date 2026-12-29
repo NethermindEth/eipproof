@@ -25,8 +25,10 @@ DEVNET_SPEC = re.compile(r"<(https://notes\.ethereum\.org/@ethpandaops/([^|>]+))
 DEVNET_TRACKER = re.compile(r"<(https://github\.com/ethereum/execution-specs/issues/\d+)\|test release tracker>")
 CLIENT_LINE = re.compile(r"^\*<[^|]+\|([^>]+)>\*: (.+)$")
 FEWER = re.compile(r"^(\S+) ran fewer tests: (.+)$")
-PART_COUNT = re.compile(r"^<([^|>]+)\|(\d+|unknown result) (\w+)(?: \(([^() ]+)\))?(?: \((\d+) of (\d+) tests\))?>$")
-PART_ZERO = re.compile(r"^0 (\w+)$")
+PART_COUNT = re.compile(r"^<([^|>]+)\|(\d+|unknown result)(?:/(\d+))? (\w+)(?: \(([^() ]+)\))?(?: \((\d+) of (\d+) tests\))?>$")
+PART_ZERO = re.compile(r"^0(?:/(\d+))? (\w+)$")
+AGE = re.compile(r" \((age unknown|\d+ days old)\)$")
+META = re.compile(r"^EIP-(\d+) is .+’s meta EIP\.$")
 PART_MISSING = re.compile(r"^no (complete )?(\w+) run$")
 PART_OLD = re.compile(r"^(\w+) on (\S+)$")
 CLEAN_LINE = re.compile(r"^\*0 failed\* in (.+): (.+)$")
@@ -44,7 +46,7 @@ NEW_RELEASE = re.compile(r"^• New test release <[^|]+\|([^>]+)> \(was [^)]+\);
 TITLE_RELEASE = re.compile(r"^Tests <[^|]+\|([^>]+)>$")
 IMAGES = re.compile(r"^\*Devnet\*: (?:<[^|>]+\|\S+ spec> · )?images under test: (\S+?)(?: · <[^|>]+\|test release tracker>)?$")
 OTHER_IMAGE = re.compile(r"^• (\S+) image: (\S+)$")
-FOOTER = re.compile(r"^<[^|]+\|eipproof> · <[^|]+\|(?:(\d+) open spec PRs?|open spec PR list could not be read)>$")
+FOOTER = re.compile(r"^<[^|]+\|eipproof> · <[^|]+\|(?:(\d+) open spec PRs?(?: in [^|>]+)?|open spec PR list could not be read)>$")
 RECENT_HEAD = re.compile(r"^\*Last (\d+) days\*:$")
 RECENT_RELEASES = re.compile(r"^• Test releases (\S+): (.+)$")
 RELEASE_PART = re.compile(r"^(?:<([^|>]+)\|([^>]+)>|(\S+)) (\d{4}-\d\d-\d\d)$")
@@ -61,7 +63,7 @@ TEXT_ONLY = [re.compile(p) for p in (r"^_Left out to fit Slack: .+\._$", r"^(?:\
                                        r"^• <[^|]+\|[A-Za-z][\w-]*>: (?!\d).+$", r"^:warning: .+$",
                                        r"^• Stage commits: <https://github\.com/ethereum/EIPs/commits/master/EIPS/eip-\d+\.md\|EIP-\d+ log>$")]
 LABELS = {v: k for k, v in config.CLIENT_LABEL.items()}
-KNOWN = [FEWER, TITLE, HEADER, CLIENT_LINE, CLEAN_LINE, GROUPS, CLIENTS_HEAD, BEHIND, BEHIND_SUMMARY, STAGE, SPEC, RESULT_CHANGE, NEW_RELEASE,
+KNOWN = [META, FEWER, TITLE, HEADER, CLIENT_LINE, CLEAN_LINE, GROUPS, CLIENTS_HEAD, BEHIND, BEHIND_SUMMARY, STAGE, SPEC, RESULT_CHANGE, NEW_RELEASE,
          TITLE_RELEASE, IMAGES, OTHER_IMAGE, FOOTER, RECENT_HEAD, RECENT_RELEASES, RECENT_STAGE, GROUPED_STAGE, RECENT_SPEC, SCOPE]
 
 
@@ -170,33 +172,43 @@ def check_coverage(api, client, sim, count, maximum, report, cache):
 
 
 def check_part(api, client, part, report, cache, fewer=False):
+    age = AGE.search(part)
+    if age:
+        part = part[:age.start()]
     if (m := PART_COUNT.match(part)):
-        url, fails, sim, old, count, maximum = m.groups()
+        url, fails, total, sim, old, count, maximum = m.groups()
         run = api_run(api, client, sim)
         if fails == "unknown result":
             report.check(bool(run) and not digest.known_result(run), f"{client} {sim}", "unknown result")
         else:
-            check_count(api, client, sim, int(fails), int(count) if count else None, report, cache, html.unescape(url), old)
-        if fewer:
-            if run and count:
+            check_count(api, client, sim, int(fails), int(total or count) if total or count else None, report, cache, html.unescape(url), old)
+        if fewer or maximum:
+            if run and count and total in (None, count):
                 check_coverage(api, client, sim, int(count), int(maximum), report, cache)
             else:
                 report.check(False, "coverage", part)
     elif (m := PART_ZERO.match(part)):
-        check_count(api, client, m.group(1), 0, None, report, cache)
+        total, sim = m.groups()
+        run = api_run(api, client, sim)
+        check_count(api, client, sim, 0, int(total) if total else None, report, cache)
     elif (m := PART_MISSING.match(part)):
-        run = api_run(api, client, m.group(2))
+        sim = m[2]
+        run = api_run(api, client, sim)
         ok = run is None if not m.group(1) else bool(run) and not run.get("complete")
         report.check(ok, f"{client} {m.group(2)}", part)
     elif (m := PART_REPRODUCE.match(part)):
         url = html.unescape(m.group(1))
         has = any(r.get("reproduce") and r.get("fails") for r in api["clients"][client].get("runs") or [])
-        report.check(has and url == f"{config.SITE_ROOT}/client-{client}.html#reproduce", f"{client} reproduce", f"{url}, API command: {has}")
+        return report.check(has and url == f"{config.SITE_ROOT}/client-{client}.html#reproduce", f"{client} reproduce", f"{url}, API command: {has}")
     elif (m := PART_OLD.match(part)):
         run = api_run(api, client, m.group(1)) or {}
-        report.check(str(run.get("release", "")).endswith("@" + m.group(2)), f"{client} {m.group(1)}", f"digest {part}, API {run.get('release')}")
+        return report.check(str(run.get("release", "")).endswith("@" + m.group(2)), f"{client} {m.group(1)}", f"digest {part}, API {run.get('release')}")
     else:
-        report.check(False, f"{client} result", f"unrecognised part {part!r}")
+        return report.check(False, f"{client} result", f"unrecognised part {part!r}")
+    if run and api["eips"].get("snapshot"):
+        expected = digest.run_age(api, run)
+        if expected or age:
+            report.check(bool(age) and age[1] == expected, f"{client} {sim} age", f"digest {part}, expected {expected}")
 
 
 def check_groups(api, client, sim, parts, report, cache):
@@ -368,6 +380,8 @@ def read_digest(path):
 
 def check_footer(text, api, report):
     for line in text.splitlines():
+        if (m := META.match(line)):
+            report.check(m[1] == str(config.META_EIP), "meta EIP", line)
         if (m := FOOTER.match(line)) and m.group(1):
             real = len(digest.state(api)["pending"])
             report.check(int(m.group(1)) == real, "open spec PRs", f"digest {m.group(1)}, API changes.json {real}")
