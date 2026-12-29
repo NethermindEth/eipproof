@@ -1,93 +1,300 @@
 {
  "behind": {
-  "7906": "9099f412d228ec80ec27b713df6da61993bf4702",
-  "8141": "dc5d5fa688b7fe87b95a907fcc128b4fde2f4d2f"
+  "4758": [
+   "1465ee1f103cc00cf72896017ee3986598852044",
+   "c1c88bc1fde8271b498843a6fc76b14d4694559e",
+   "255a0b123e449404e1fa8c732cd14a5afda3ca2b"
+  ],
+  "7851": [
+   "7463adec676072d84df0512f6455e9917b2f6664"
+  ],
+  "8141": [
+   "3c628d520099909688da7543dd20ea3af0907f7a",
+   "ab15ef231550cb202792fa99e16e821ba10fbc7b"
+  ],
+  "8483": [
+   "7107043e221513e888054c266b6fb0b1b53b7c1d"
+  ]
  },
- "cells": {
-  "besu": {
-   "4758": "stale-release",
-   "7906": "stale-release",
-   "8141": "stale-release",
-   "8151": "stale-release",
-   "8250": "stale-release",
-   "8253": "stale-release",
-   "8272": "stale-release",
-   "8298": "stale-release"
-  },
-  "ethrex": {
-   "4758": "pass",
-   "7906": "pass",
-   "8141": "pass",
-   "8151": "pass",
-   "8250": "pass",
-   "8253": "pass",
-   "8272": "pass",
-   "8298": "pass"
-  },
-  "go-ethereum": {
-   "4758": "pass",
-   "7906": "pass",
-   "8141": "pass",
-   "8151": "pass",
-   "8250": "pass",
-   "8253": "pass",
-   "8272": "pass",
-   "8298": "pass"
-  },
-  "nethermind": {
-   "4758": "pass",
-   "7906": "pass",
-   "8141": "pass",
-   "8151": "pass",
-   "8250": "pass",
-   "8253": "pass",
-   "8272": "pass",
-   "8298": "pass"
-  },
-  "reth": {
-   "4758": "pass",
-   "7906": "pass",
-   "8141": "pass",
-   "8151": "pass",
-   "8250": "pass",
-   "8253": "fail",
-   "8272": "pass",
-   "8298": "pass"
-  }
- },
- "newest_release": "tests-bogota-devnet@v2.0.0",
+ "fork": "bogota",
+ "format": 2,
+ "hive": "https://hive.ethpandaops.io/hegota",
+ "newest_release": "tests-hegota-devnet@v1.0.0",
  "pending": [
+  "ethereum/EIPs#10046",
+  "ethereum/EIPs#10190",
+  "ethereum/EIPs#10485",
+  "ethereum/EIPs#10890",
   "ethereum/EIPs#10899",
   "ethereum/EIPs#10972",
+  "ethereum/EIPs#10993",
   "ethereum/EIPs#11072",
+  "ethereum/EIPs#11080",
+  "ethereum/EIPs#11108",
   "ethereum/EIPs#11199",
+  "ethereum/EIPs#11230",
   "ethereum/EIPs#11267",
+  "ethereum/EIPs#11538",
   "ethereum/EIPs#12039",
   "ethereum/EIPs#12041",
+  "ethereum/EIPs#12197",
   "ethereum/EIPs#12252",
-  "ethereum/EIPs#12301",
   "ethereum/EIPs#12304",
   "ethereum/EIPs#12310",
+  "ethereum/EIPs#12315",
   "ethereum/EIPs#12321",
-  "ethereum/EIPs#12492",
+  "ethereum/EIPs#12367",
+  "ethereum/EIPs#12428",
+  "ethereum/EIPs#12430",
   "ethereum/EIPs#12494",
+  "ethereum/EIPs#12503",
   "ethereum/EIPs#12505",
-  "ethereum/EIPs#12506",
+  "ethereum/EIPs#12533",
   "ethereum/EIPs#12537",
-  "ethereum/EIPs#12559",
-  "ethereum/EIPs#12588",
+  "ethereum/EIPs#12548",
   "ethereum/EIPs#12596",
-  "ethereum/EIPs#12605"
+  "ethereum/EIPs#12608",
+  "ethereum/EIPs#12616",
+  "ethereum/EIPs#12629",
+  "ethereum/EIPs#12642",
+  "ethereum/EIPs#12644",
+  "ethereum/EIPs#12656",
+  "ethereum/EIPs#12659",
+  "ethereum/EIPs#12668",
+  "ethereum/EIPs#12686",
+  "ethereum/EIPs#12708",
+  "ethereum/EIPs#12719",
+  "ethereum/EIPs#12736",
+  "ethereum/EIPs#12794",
+  "ethereum/EIPs#12803",
+  "ethereum/EIPs#12814",
+  "ethereum/EIPs#12819",
+  "ethereum/EIPs#12820",
+  "ethereum/EIPs#12822",
+  "ethereum/EIPs#12824",
+  "ethereum/EIPs#12831",
+  "ethereum/EIPs#12834",
+  "ethereum/EIPs#12835",
+  "ethereum/EIPs#12838",
+  "ethereum/EIPs#12845",
+  "ethereum/EIPs#12851",
+  "ethereum/EIPs#12855",
+  "ethereum/EIPs#12865",
+  "ethereum/EIPs#12870",
+  "ethereum/EIPs#12872",
+  "ethereum/EIPs#12893",
+  "ethereum/EIPs#12898",
+  "ethereum/EIPs#12905",
+  "ethereum/EIPs#12907",
+  "ethereum/EIPs#12928",
+  "ethereum/EIPs#12938",
+  "ethereum/EIPs#12951",
+  "ethereum/EIPs#12981",
+  "ethereum/EIPs#13003",
+  "ethereum/EIPs#13014",
+  "ethereum/EIPs#13016",
+  "ethereum/EIPs#13017",
+  "ethereum/EIPs#13018",
+  "ethereum/EIPs#13025",
+  "ethereum/EIPs#13031",
+  "ethereum/EIPs#13032",
+  "ethereum/EIPs#13033",
+  "ethereum/EIPs#13035",
+  "ethereum/EIPs#13052",
+  "ethereum/EIPs#13054",
+  "ethereum/EIPs#13058",
+  "ethereum/execution-specs#3350",
+  "ethereum/execution-specs#3351",
+  "ethereum/execution-specs#3575",
+  "ethereum/execution-specs#3733",
+  "ethereum/execution-specs#3856",
+  "ethereum/execution-specs#3888",
+  "ethereum/execution-specs#3902",
+  "ethereum/execution-specs#4008",
+  "ethereum/execution-specs#4034",
+  "ethereum/execution-specs#4046",
+  "ethereum/execution-specs#4047",
+  "ethereum/execution-specs#4087",
+  "ethereum/execution-specs#4130",
+  "ethereum/execution-specs#4145",
+  "ethereum/execution-specs#4176",
+  "ethereum/execution-specs#4192",
+  "ethereum/execution-specs#4205",
+  "ethereum/execution-specs#4206",
+  "ethereum/execution-specs#4208",
+  "ethereum/execution-specs#4210",
+  "ethereum/execution-specs#4211",
+  "ethereum/execution-specs#4226",
+  "ethereum/execution-specs#4230",
+  "ethereum/execution-specs#4233",
+  "ethereum/execution-specs#4234",
+  "ethereum/execution-specs#4235",
+  "ethereum/execution-specs#4236",
+  "ethereum/execution-specs#4237",
+  "ethereum/execution-specs#4249",
+  "ethereum/execution-specs#4252",
+  "ethereum/execution-specs#4267",
+  "ethereum/execution-specs#4270"
  ],
- "snapshot": "2026-11-03T23:25:54Z",
+ "results": {
+  "besu": {
+   "eels/consume-engine": {
+    "complete": true,
+    "fails": 53,
+    "ntests": 41628,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-enginex": {
+    "complete": true,
+    "fails": 53,
+    "ntests": 41628,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-rlp": {
+    "complete": true,
+    "fails": 52,
+    "ntests": 41579,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-wirex": {
+    "complete": true,
+    "fails": 170,
+    "ntests": 82558,
+    "release": "tests-hegota-devnet@v1.0.0"
+   }
+  },
+  "ethrex": {
+   "eels/consume-engine": {
+    "complete": true,
+    "fails": 0,
+    "ntests": 41628,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-enginex": {
+    "complete": true,
+    "fails": 0,
+    "ntests": 41628,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-rlp": {
+    "complete": true,
+    "fails": 0,
+    "ntests": 41579,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-wirex": {
+    "complete": true,
+    "fails": 0,
+    "ntests": 82558,
+    "release": "tests-hegota-devnet@v1.0.0"
+   }
+  },
+  "go-ethereum": {
+   "eels/consume-engine": {
+    "complete": true,
+    "fails": 2,
+    "ntests": 41628,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-enginex": {
+    "complete": true,
+    "fails": 2,
+    "ntests": 41628,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-rlp": {
+    "complete": true,
+    "fails": 0,
+    "ntests": 41579,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-wirex": {
+    "complete": true,
+    "fails": 0,
+    "ntests": 82558,
+    "release": "tests-hegota-devnet@v1.0.0"
+   }
+  },
+  "nethermind": {
+   "eels/consume-engine": {
+    "complete": true,
+    "fails": 0,
+    "ntests": 41628,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-enginex": {
+    "complete": true,
+    "fails": 0,
+    "ntests": 41628,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-rlp": {
+    "complete": true,
+    "fails": 0,
+    "ntests": 41579,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-wirex": {
+    "complete": true,
+    "fails": 0,
+    "ntests": 41279,
+    "release": "tests-hegota-devnet@v1.0.0"
+   }
+  },
+  "reth": {
+   "eels/consume-engine": {
+    "complete": true,
+    "fails": 7,
+    "ntests": 41628,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-enginex": {
+    "complete": true,
+    "fails": 7,
+    "ntests": 41628,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-rlp": {
+    "complete": true,
+    "fails": 6,
+    "ntests": 41579,
+    "release": "tests-hegota-devnet@v1.0.0"
+   },
+   "eels/consume-wirex": {
+    "complete": true,
+    "fails": 414,
+    "ntests": 82518,
+    "release": "tests-hegota-devnet@v1.0.0"
+   }
+  }
+ },
+ "snapshot": "2026-12-29T07:29:48Z",
+ "source": "live",
  "stages": {
+  "3298": "Considered",
   "4758": "Considered",
+  "5920": "Considered",
+  "7668": "Considered",
+  "7709": "Considered",
+  "7851": "Declined",
   "7906": "Considered",
+  "7979": "Considered",
+  "8015": "Scheduled",
+  "8077": "Considered",
+  "8116": "Considered",
+  "8131": "Considered",
   "8141": "Scheduled",
+  "8148": "Considered",
   "8151": "Considered",
+  "8163": "Considered",
   "8250": "Considered",
   "8253": "Considered",
   "8272": "Considered",
-  "8298": "Considered"
+  "8279": "Considered",
+  "8298": "Considered",
+  "8360": "Considered",
+  "8365": "Scheduled",
+  "8483": "Scheduled",
+  "8565": "?"
  }
 }
