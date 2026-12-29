@@ -1,8 +1,9 @@
 Hegotá weekly · 2026-11-03
 Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-bogota-devnet%40v2.0.0|tests-bogota-devnet@v2.0.0>
 *Last 28 days*:
-• Test releases tests-bogota-devnet: <https://github.com/ethereum/execution-specs/releases/tag/tests-bogota-devnet%40v2.0.0|v2.0.0> 2026-10-27 · <https://github.com/ethereum/execution-specs/releases/tag/tests-bogota-devnet%40v1.1.1|v1.1.1> 2026-10-21 · <https://github.com/ethereum/execution-specs/releases/tag/tests-bogota-devnet%40v1.1.0|v1.1.0> 2026-10-13
 _Fork stage moves could not be read._
+_Not in the site API: test release publish dates_
+*Spec commits not in tests v2.0.0*: EIP-7906, EIP-8141
 • 2026-11-01 EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/dc5d5fa688|Update EIP-8141: Transaction nonce check boundary>
 • 2026-10-27 EIP-7906 spec: <https://github.com/ethereum/EIPs/commit/9099f412d2|Update EIP-7906: say where storage-kept nonce changes appear>
 :warning: No Hive runs match the configured simulators.

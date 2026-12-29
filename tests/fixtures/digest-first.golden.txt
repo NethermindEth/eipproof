@@ -2,8 +2,9 @@
 Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0|tests-hegota-devnet@v1.0.0>
 _First post in this format: client results are compared from the next post._
 *Last 28 days*:
-• Test releases tests-hegota-devnet: <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0|v1.0.0> 2026-12-21 · <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v0.1.0|v0.1.0> 2026-12-11
+• Test releases tests-hegota-devnet: <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0|v1.0.0> 2026-12-22 · <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v0.1.0|v0.1.0> 2026-12-11
 • 2026-12-11 <https://github.com/ethereum/EIPs/commit/c4f09a4f00|EIP-8081 commit>: EIP-8483 → Scheduled
+*Spec commits not in tests v1.0.0*: EIP-8141, EIP-8483
 • 2026-12-26 EIP-8483 spec: <https://github.com/ethereum/EIPs/commit/7107043e00|Update EIP-8483: hegota-devnet-2 updates>
 • 2026-12-24 EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/ab15ef2300|Update EIP-8141: allow &lt;self&gt; deploy &amp; more>
 • 2026-12-22 EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/3c628d5200|Update EIP-8141: add forward compatibility section>

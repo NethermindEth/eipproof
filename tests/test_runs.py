@@ -2,7 +2,7 @@ import json
 import os
 from datetime import datetime, timezone
 
-from eipproof import build, cli, config, render
+from eipproof import build, cli, config, render, runstate
 
 SNAP = os.path.join(cli.ROOT, "snapshots", "2026-11-03.json")
 NOW = datetime(2026, 12, 29, tzinfo=timezone.utc)
@@ -154,3 +154,10 @@ def test_stage_removal_and_failed_history_read(monkeypatch):
     fake_meta_git(monkeypatch, {})
     assert build.guarded_extra("stage moves", lambda: build.stage_history("repo", NOW), warnings.append, ({}, None)) == ({}, None)
     assert warnings[0].startswith("::warning title=stage moves::")
+
+
+def test_a_client_with_no_failures_on_an_older_release_is_not_clean():
+    snapshot = "2026-12-29T03:05:12Z"
+    run = {"release": "tests-hegota-devnet@v0.1.0", "complete": True, "fails": 0, "ntests": 41628, "end": "2026-12-28T19:18:33Z"}
+    assert not runstate.clean(run, RELEASE, snapshot)
+    assert runstate.clean({**run, "release": RELEASE}, RELEASE, snapshot)

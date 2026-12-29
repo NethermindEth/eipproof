@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from eipproof import cli, config, digest
+from eipproof import cli, config, digest, health, upstream
 
 API = os.path.join(os.path.dirname(__file__), "golden", "api")
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
@@ -409,8 +409,10 @@ HIVE = "https://hive.ethpandaops.io/hegota"
 EIPS = "https://github.com/ethereum/EIPs"
 OUTSIDE = "2026-09-14T19:46:48Z"
 EDGE = "2026-11-30T23:04:22Z"
-RELEASES = [{"tag": RELEASE, "date": "2026-12-21T23:56:22Z"}, {"tag": "tests-hegota-devnet@v0.1.0", "date": "2026-12-11T14:00:23-06:00"},
-            {"tag": "tests-bogota-devnet@v2.0.0", "date": "2026-10-27T19:22:26Z"}]
+UNCONFIRMED_TAG = ":warning: The newest test release could not be confirmed: the tests-hegota-devnet@v1.0.1 tag lookup failed."
+UNCONFIRMED_LINES = ":warning: The newest test release could not be confirmed: the check for newer test release lines could not run."
+RELEASES = [{"tag": RELEASE, "date": "2026-12-21T23:56:22Z", "published": "2026-12-22T00:49:49Z"}, {"tag": "tests-hegota-devnet@v0.1.0", "date": "2026-12-11T14:00:23-06:00", "published": "2026-12-11T14:00:23-06:00"},
+            {"tag": "tests-bogota-devnet@v2.0.0", "date": "2026-10-27T19:22:26Z", "published": "2026-10-27T19:22:26Z"}]
 
 
 def hive_run(sim, fails, ntests=41628, release=RELEASE, complete=True, groups=None, image=None):
@@ -827,7 +829,7 @@ def recent_worst_case(docs):
         row["stage_commit"]["date"] = f"2026-12-{10 + n:02d}T12:00:00Z"
         for c in row["spec_commits"]:
             c["date"] = f"2026-12-{10 + n:02d}T13:00:00Z"
-    docs["releases.json"]["releases"] = [{"tag": "tests-hegota-devnet@v0.0.0", "date": "2026-12-02T09:00:00Z"}] + RELEASES
+    docs["releases.json"]["releases"] = [{"tag": "tests-hegota-devnet@v0.0.0", "date": "2026-12-02T09:00:00Z", "published": "2026-12-02T09:00:00Z"}] + RELEASES
 
 
 def test_worst_case_reset_keeps_releases_and_stage_moves_within_both_limits(tmp_path):
@@ -863,26 +865,27 @@ def test_reset_lists_dated_facts_inside_and_at_the_window_edge_only(tmp_path):
     def dated(docs):
         docs["eips.json"]["eips"] = [window_row("9001", "2026-12-20T00:00:00Z"), window_row("9002", EDGE),
                                      window_row("9003", "2026-11-30T23:04:21Z"), window_row("9004", "2026-12-28T23:04:23Z")]
-        docs["releases.json"]["releases"] = [{"tag": "tests-hegota-devnet@v0.3.0", "date": EDGE},
-                                             {"tag": "tests-hegota-devnet@v0.2.0", "date": "2026-11-30T23:04:21Z"},
-                                             {"tag": "tests-hegota-devnet@v0.4.0", "date": "2026-12-29T00:00:00Z"}]
+        docs["releases.json"]["releases"] = [{"tag": "tests-hegota-devnet@v0.3.0", "date": EDGE, "published": EDGE},
+                                             {"tag": "tests-hegota-devnet@v0.2.0", "date": "2026-11-30T23:04:21Z", "published": "2026-11-30T23:04:21Z"},
+                                             {"tag": "tests-hegota-devnet@v0.4.0", "date": "2026-12-29T00:00:00Z", "published": "2026-12-29T00:00:00Z"}]
     text = run_digest(live(tmp_path, dated), None, digest.NO_STATE)[1]
     lines = text.splitlines()
     at = lines.index("*Last 28 days*:")
     assert lines[at + 1] == "• Test releases tests-hegota-devnet: <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v0.3.0|v0.3.0> 2026-11-30"
     assert lines[at + 2] == f"• 2026-12-20 <{EIPS}/commit/9001cccccc|EIP-8081 commit>: EIP-9001 → Scheduled"
     assert lines[at + 3] == f"• 2026-11-30 <{EIPS}/commit/9002cccccc|EIP-8081 commit>: EIP-9002 → Scheduled"
-    assert lines[at + 4] == f"• 2026-12-20 EIP-9001 spec: <{EIPS}/commit/9001bbbbbb|Update EIP-9001: x>"
-    assert lines[at + 5] == f"• 2026-11-30 EIP-9002 spec: <{EIPS}/commit/9002bbbbbb|Update EIP-9002: x>"
-    assert lines[at + 6].startswith("*Failed tests*")
-    assert "9003" not in "\n".join(lines[at:at + 6]) and "9004" not in "\n".join(lines[at:at + 6])
+    assert lines[at + 4] == "*Spec commits not in tests v1.0.0*: EIP-9001, EIP-9002, EIP-9003, EIP-9004"
+    assert lines[at + 5] == f"• 2026-12-28 EIP-9004 spec: <{EIPS}/commit/9004bbbbbb|Update EIP-9004: x>"
+    assert lines[at + 8] == f"• 2026-11-30 EIP-9003 spec: <{EIPS}/commit/9003bbbbbb|Update EIP-9003: x>"
+    assert lines[at + 9].startswith("*Failed tests*")
+    assert "9003" not in "\n".join(lines[at:at + 4]) and "9004" not in "\n".join(lines[at:at + 4])
     assert "v0.2.0" not in text and "v0.4.0" not in text
 
 
 def test_reset_without_dated_facts_says_so(tmp_path):
     def none(docs):
         docs["eips.json"]["eips"] = [window_row("9003", "2026-11-01T00:00:00Z")]
-        docs["releases.json"]["releases"] = [{"tag": RELEASE, "date": "2026-11-01T00:00:00Z"}]
+        docs["releases.json"]["releases"] = [{"tag": RELEASE, "date": "2026-11-01T00:00:00Z", "published": "2026-11-01T00:00:00Z"}]
     lines = run_digest(live(tmp_path, none), None, digest.NO_STATE)[1].splitlines()
     at = lines.index("*Last 28 days*:")
     assert lines[at + 1] == "• no dated changes"
@@ -1225,6 +1228,8 @@ def test_release_tag_preflight_only_blocks_definite_404(tmp_path, monkeypatch, c
         assert "tests-hegota-devnet@v1.0.1 not found (HTTP 404)" in found["preview"]
     else:
         assert found["kind"] == "normal" and "::warning" in capsys.readouterr().err
+        assert UNCONFIRMED_TAG in found["preview"].splitlines() and UNCONFIRMED_TAG in found["fallback"]["text"].splitlines()
+        assert "2/41628 engine" in found["preview"]
 
 
 def test_protected_lines_shorten_worse_results_before_losing_moves(tmp_path):
@@ -1434,7 +1439,7 @@ def test_old_format_and_hive_warning_start_without_a_result_baseline(tmp_path):
     assert "• Besu engine: 53 → 20 failed" in compared and digest.NO_RESULT_BASELINE not in compared
 
 
-@pytest.mark.parametrize("limit, missing", [(1350, "Geth/Reth"), (1420, "Geth")])
+@pytest.mark.parametrize("limit, missing", [(1404, "Geth/Reth"), (1474, "Geth")])
 def test_group_trimming_keeps_most_engine_failures_and_names_missing_clients(tmp_path, monkeypatch, limit, missing):
     api = live(tmp_path)
     monkeypatch.setattr(digest, "MAX_VISIBLE", limit)
@@ -1445,3 +1450,145 @@ def test_group_trimming_keeps_most_engine_failures_and_names_missing_clients(tmp
         assert "test_invalid_tx_fields" not in text
         assert f"failure groups for {missing};" in text
         assert len(digest.visible(text)) <= limit
+
+
+def skipped_release_line_check(docs):
+    docs["status.json"]["source_checks_skipped"] = [
+        {"source": "eels", "problem": "check could not run: RuntimeError: git ls-remote failed", "url": upstream.RELEASE_LINES_URL}]
+
+
+@pytest.mark.parametrize("prev", [None, "last week", "busy"])
+def test_a_skipped_release_line_check_says_the_newest_release_is_not_confirmed(tmp_path, prev):
+    api = live(tmp_path, skipped_release_line_check)
+    saved = {None: None, "last week": last_week(api), "busy": busy_prev(api)}[prev]
+    found = post_of(api, saved, digest.NO_STATE if saved is None else None)
+    assert found["kind"] == "normal"
+    assert found["preview"].splitlines().count(UNCONFIRMED_LINES) == 1 and UNCONFIRMED_LINES in found["fallback"]["text"].splitlines()
+    assert "newest test release not confirmed" in found["payload"]["text"]
+    assert "*Failed tests*" in found["preview"] or "|Geth>*:" in found["preview"]
+
+
+def test_other_skipped_checks_do_not_question_the_release(tmp_path):
+    def skipped_hive(docs):
+        docs["status.json"]["source_checks_skipped"] = [{"source": "hive", "problem": "check could not run", "url": upstream.DISCOVERY}]
+    found = post_of(live(tmp_path, skipped_hive), None, digest.NO_STATE)
+    assert "could not be confirmed" not in found["preview"] and "not confirmed" not in found["payload"]["text"]
+
+
+@pytest.mark.parametrize("limit", [1200, 900])
+def test_the_unconfirmed_release_line_survives_the_length_limit(tmp_path, monkeypatch, limit):
+    api = live(tmp_path, skipped_release_line_check)
+    monkeypatch.setattr(digest, "MAX_VISIBLE", limit)
+    found = digest.post(api, busy_prev(api), NOW_LIVE)
+    assert found["kind"] == "normal"
+    assert UNCONFIRMED_LINES in found["preview"].splitlines() and UNCONFIRMED_LINES in found["fallback"]["text"].splitlines()
+
+
+def test_a_skipped_release_line_check_is_named_beside_failed_sources(tmp_path):
+    def failed_and_skipped(docs):
+        skipped_release_line_check(docs)
+        docs["status.json"]["source_problems"] = PROBLEMS
+    found = digest.post(live(tmp_path, failed_and_skipped), None, NOW_LIVE, digest.NO_STATE)
+    assert found["kind"] == "partial" and UNCONFIRMED_LINES in found["preview"].splitlines()
+
+
+def test_an_unconfigured_newer_release_line_from_the_build_keeps_results_out_of_the_digest(tmp_path, monkeypatch):
+    snap = cli.build.load_snapshot(os.path.join(cli.ROOT, "snapshots", "2026-11-03.json"))
+    old_tag = snap["newest_release"]
+
+    def git(repo, *args):
+        if args[0] == "log":
+            return "2026-11-02T08:00:00Z\n"
+        return "tests/bogota/eip8141_frame_transactions\n" if args[0] == "ls-tree" else ""
+
+    monkeypatch.setattr(upstream.sources, "remote_tags", lambda slug: [old_tag, "tests-heze-devnet@v0.1.0"])
+    monkeypatch.setattr(upstream.sources, "git", git)
+    monkeypatch.setattr(upstream, "discovery_groups", lambda: [{"address": config.HIVE}])
+    listing = [{"name": config.SIMULATOR, "start": "2026-11-03T20:00:00Z"}]
+    checks = upstream.collect("repo", old_tag, snap["release_date"], {"8141": "tests/bogota/eip8141"}, listing, NOW)
+    fresh = {c: [{"simulator": sim, "start": "2026-11-03T10:00:00Z", "end": "2026-11-03T12:00:00Z", "ntests": 100, "fails": 0, "timeout": False,
+                  "release": old_tag, "file": f"{c}-{n}.json", "url": f"{HIVE}/suite.html?suiteid={c}-{n}.json"} for n, sim in enumerate(config.SIMULATORS)]
+             for c in config.CLIENTS}
+    snap.update(source="live", simulator_runs=fresh, **checks)
+    site = tmp_path / "site"
+    cells, _ = cli.write_site(snap, str(site))
+    (site / "api" / "status.json").write_text(json.dumps(health.status_doc(snap, len(cells), 0, "c0ffee")))
+    status = json.loads((site / "api" / "status.json").read_text())
+    assert [p["source"] for p in status["source_problems"]] == ["eels"]
+    assert "tag line tests-heze-devnet@ is not configured" in status["source_problems"][0]["problem"]
+
+    def tag_lookup(request, timeout):
+        assert request.full_url.endswith("/git/ref/tags/" + old_tag.replace("@", "%40"))
+        return __import__("io").BytesIO(json.dumps({"ref": f"refs/tags/{old_tag}"}).encode())
+
+    monkeypatch.setattr(digest.urllib.request, "urlopen", tag_lookup)
+    found = digest.post(digest.load(str(site / "api")), None, NOW, digest.NO_STATE, check_release=True)
+    assert found["kind"] != "normal"
+    assert "test results left out" in found["preview"] and "tests-heze-devnet@" in found["preview"]
+    no_test_results(found["preview"])
+    no_test_results(found["fallback"]["text"])
+    edit(site / "api" / "status.json", lambda doc: doc.update(source_problems=[]))
+    assert digest.post(digest.load(str(site / "api")), None, NOW, digest.NO_STATE, check_release=True)["kind"] == "normal"
+
+
+def test_release_dates_are_the_github_publish_dates(tmp_path):
+    text = run_digest(live(tmp_path), None, digest.NO_STATE)[1]
+    line = next(line for line in text.splitlines() if line.startswith("• Test releases "))
+    assert "|v1.0.0> 2026-12-22" in line and "2026-12-21" not in line
+
+
+def test_an_api_without_publish_dates_shows_no_release_dates(tmp_path):
+    def old_api(docs):
+        for release in docs["releases.json"]["releases"]:
+            del release["published"]
+    lines = run_digest(live(tmp_path, old_api), None, digest.NO_STATE)[1].splitlines()
+    assert "_Not in the site API: test release publish dates_" in lines
+    assert not any(line.startswith("• Test releases") for line in lines)
+
+
+def many_spec_commits(docs):
+    row = docs["eips.json"]["eips"][0]
+    commits = [f"{n:x}" * 40 for n in range(1, 8)]
+    row["eels_todo"] = todo("8141", commits, "a" * 40)
+    row["spec_commits"] = [{"commit": c[:40], "subject": f"Update EIP-8141: change {n}", "date": f"2026-{10 + n // 4:02d}-1{n}T00:00:00Z",
+                            "url": f"{EIPS}/commit/{c[:40]}"} for n, c in enumerate(commits)]
+
+
+def test_spec_commits_not_in_the_newest_tests_are_counted_under_their_own_heading(tmp_path):
+    lines = run_digest(live(tmp_path, many_spec_commits), None, digest.NO_STATE)[1].splitlines()
+    at, heading = lines.index("*Last 28 days*:"), lines.index("*Spec commits not in tests v1.0.0*: EIP-8141, EIP-8483")
+    assert at < heading and not any(" spec: " in line for line in lines[at:heading])
+    shown = [line for line in lines[heading + 1:] if " spec: " in line]
+    more = next(int(m[1]) for line in lines if (m := re.search(r"\|(\d+) more spec commits?>", line)))
+    assert len(shown) + more == 8
+    assert not any("spec commit" in line for line in lines[at:heading])
+
+
+def test_weekly_spec_commits_are_labelled_as_new_and_not_in_the_newest_tests(tmp_path):
+    api = live(tmp_path, many_spec_commits)
+    prev = last_week(api)
+    prev["behind"]["8141"] = prev["behind"]["8141"][:5]
+    lines = run_digest(api, prev)[1].splitlines()
+    heading = lines.index("*New spec commits not in tests v1.0.0*: EIP-8141")
+    assert lines.index("*Since 2026-12-21*:") < heading
+    assert [line for line in lines if " spec: " in line] == lines[heading + 1:heading + 3]
+
+
+def declined_and_unlisted(docs):
+    eips = docs["eips.json"]["eips"]
+    eips[2] = eip_row("7851", "Declined", "aad37d71" + "0" * 32, ["7463adec" + "0" * 32], ["Update EIP-7851: note a delegate"], dates=["2026-12-28T10:00:00Z"])
+    eips[3] = eip_row("8565", None, None, ["1465ee1f" + "0" * 32], ["Update EIP-8565: x"], dates=["2026-12-27T10:00:00Z"])
+
+
+def test_a_spec_commit_of_an_eip_outside_the_fork_names_its_stage(tmp_path):
+    api = live(tmp_path, declined_and_unlisted)
+    lines = run_digest(api, None, digest.NO_STATE)[1].splitlines()
+    assert "*Spec commits not in tests v1.0.0*: EIP-7851 (Declined), EIP-8141, EIP-8483, EIP-8565" in lines
+    assert f"• 2026-12-28 EIP-7851 (Declined) spec: <{EIPS}/commit/7463adec00|Update EIP-7851: note a delegate>" in lines
+    assert f"• 2026-12-27 EIP-8565 spec: <{EIPS}/commit/1465ee1f00|Update EIP-8565: x>" in lines
+    prev = last_week(api)
+    del prev["behind"]["7851"], prev["behind"]["8565"]
+    weekly = run_digest(api, prev)[1].splitlines()
+    assert "*New spec commits not in tests v1.0.0*: EIP-7851 (Declined), EIP-8565" in weekly
+    assert f"• EIP-7851 (Declined) spec: <{EIPS}/commit/7463adec00|Update EIP-7851: note a delegate>" in weekly
+    assert f"• EIP-8565 spec: <{EIPS}/commit/1465ee1f00|Update EIP-8565: x>" in weekly

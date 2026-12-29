@@ -513,6 +513,19 @@ def test_releases_page_lists_each_release_with_the_runs_that_used_it(live_site):
     assert page.count('<span class="pill ok">in matrix</span>') == len(snap["runs"])
 
 
+def test_release_dates_come_from_the_github_publish_date(monkeypatch):
+    pages = [[{"tag_name": f"tests-other@v{n}", "published_at": None} for n in range(100)],
+             [{"tag_name": "tests-bogota-devnet@v2.0.0", "published_at": "2026-10-28T00:49:49Z", "created_at": "2026-10-27T19:22:26Z"}]]
+    monkeypatch.setattr(build.sources, "gh_api", lambda path: pages[int(path.rsplit("=", 1)[1]) - 1])
+    monkeypatch.setattr(build.sources, "git", lambda repo, *args: "c0ffee\t2026-10-27T19:22:26Z\n")
+    rows = build.release_list("repo", ["tests-bogota-devnet@v2.0.0", "tests-bogota-devnet@v1.1.1"], build.published_dates())
+    assert [(r["tag"], r["published"]) for r in rows] == [("tests-bogota-devnet@v2.0.0", "2026-10-28T00:49:49Z"), ("tests-bogota-devnet@v1.1.1", None)]
+    snap = build.load_snapshot(SNAP)
+    snap["releases"] = rows
+    page = render.releases_html(snap)
+    assert "published 2026-10-28" in page and "commit 2026-10-27" in page and "published 2026-10-27" not in page
+
+
 def test_release_comes_from_the_sim_log_line_or_the_fixtures_url():
     assert index.release_from_simlog("fixtures release: tests-bogota-devnet@v2.0.0\n") == "tests-bogota-devnet@v2.0.0"
     url = "https://github.com/ethereum/execution-specs/releases/download/tests-bogota-devnet@v1.1.1/fixtures_bogota.tar.gz"

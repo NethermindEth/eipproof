@@ -124,19 +124,19 @@ def test_release_dates_are_checked_against_github_releases(monkeypatch, capsys):
     shown = digestcheck.check_recent_releases("tests-hegota-devnet", f"<{RELEASE_URL}|v1.0.0> 2026-12-21 · v0.9.0 2026-12-20 · v1.0.0 2026-12-22", span, report)
     out = capsys.readouterr().out
     assert shown == {"tests-hegota-devnet@v1.0.0", "tests-hegota-devnet@v0.9.0"}
-    assert "ok   release tests-hegota-devnet@v1.0.0: digest 2026-12-21" in out and "ok   release tests-hegota-devnet@v1.0.0 link" in out
-    assert "FAIL release tests-hegota-devnet@v0.9.0" in out and "FAIL release tests-hegota-devnet@v1.0.0: digest 2026-12-22" in out
+    assert "FAIL release tests-hegota-devnet@v1.0.0: digest 2026-12-21" in out and "ok   release tests-hegota-devnet@v1.0.0 link" in out
+    assert "FAIL release tests-hegota-devnet@v0.9.0" in out and "ok   release tests-hegota-devnet@v1.0.0: digest 2026-12-22" in out
     assert report.failures == 2
 
 
 def test_dated_section_compares_with_primary_sources_and_rejects_unknown_lines(monkeypatch, capsys):
     stub_eips(monkeypatch)
-    monkeypatch.setattr(digestcheck, "github_releases", lambda: {"tests-hegota-devnet@v1.0.0": {"created_at": "2026-12-21T23:56:22Z", "published_at": "x"},
-                                                                 "tests-hegota-devnet@v0.1.0": {"created_at": "2026-12-11T20:00:23Z", "published_at": "x"}})
+    monkeypatch.setattr(digestcheck, "github_releases", lambda: {"tests-hegota-devnet@v1.0.0": {"created_at": "x", "published_at": "2026-12-22T00:49:49Z"},
+                                                                 "tests-hegota-devnet@v0.1.0": {"created_at": "x", "published_at": "2026-12-11T20:56:49Z"}})
     monkeypatch.setattr(digestcheck, "stage_history", lambda repo, ref: [("c4f09a4fa8", "2026-12-11T10:12:48Z", {"8141": ["Scheduled"], "8015": ["Scheduled"]})])
     api = {**SNAP_API, "eips": {**SNAP_API["eips"], "eips": [{"eip": "8141"}, {"eip": "8015"}]}}
     text = ("*Last 28 days*:\n"
-            f"• Test releases tests-hegota-devnet: <{RELEASE_URL}|v1.0.0> 2026-12-21\n"
+            f"• Test releases tests-hegota-devnet: <{RELEASE_URL}|v1.0.0> 2026-12-22\n"
             "• 2026-12-11 <https://github.com/ethereum/EIPs/commit/c4f09a4fa8|EIP-8081 commit>: EIP-8015, EIP-8141 → Scheduled\n"
             "• Reth fixed 5 tests\n"
             "*Failed tests*, newest hive run of each simulator, on v1.0.0:\n")
@@ -412,3 +412,57 @@ def test_a_read_page_without_the_anchor_is_a_failed_check(pages, capsys):
     digestcheck.check_links(REPRODUCE, report)
     assert f"FAIL anchor: #reproduce on {RETH_PAGE}" in capsys.readouterr().out
     assert (report.failures, report.unchecked) == (1, 0)
+
+
+SPEC_PY = 'ref_spec_8141 = ReferenceSpec("EIPS/eip-8141.md", "' + "b" * 40 + '")\n'
+EIP_LOG = "".join(f"\x00{sha}\t{date}\n\n:100644 100644 {'0' * 40} {blob} M\tEIPS/eip-8141.md\n" for sha, date, blob in [
+    ("4" * 40, "2026-12-24T00:00:00Z", "d" * 40), ("3" * 40, "2026-12-22T00:00:00Z", "c" * 40),
+    ("2" * 40, "2026-12-20T00:00:00Z", "b" * 40), ("1" * 40, "2026-12-10T00:00:00Z", "a" * 40)])
+
+
+def fake_repos(monkeypatch, subjects=None):
+    def git(repo, *args):
+        if args[0] == "ls-tree":
+            return "tests/bogota/eip8141_frame_transactions\ntests/bogota/__init__.py\n"
+        if args[0] == "show":
+            return SPEC_PY
+        if args[:2] == ("log", "-1") and args[2] == "--format=%cI":
+            return "2026-12-21T23:56:22Z\n"
+        if args[:2] == ("log", "-1") and args[2] == "--format=%s%x09%cI":
+            return f"{(subjects or {}).get(args[3], 'Update EIP-8141: x')}\t2026-12-24T00:00:00Z\n"
+        if args[:2] == ("log", "-1"):
+            return args[3] + "\n"
+        return EIP_LOG
+    monkeypatch.setattr(digestcheck.sources, "ensure_repo", lambda *a: "repo")
+    monkeypatch.setattr(digestcheck.sources, "git", git)
+
+
+def test_spec_commits_after_the_pinned_version_come_from_the_release_and_the_eip_history(monkeypatch):
+    fake_repos(monkeypatch)
+    assert digestcheck.commits_after_tested_versions("repo", "tests-hegota-devnet@v1.0.0") == {"8141": ["4" * 40, "3" * 40]}
+
+
+@pytest.mark.parametrize("more, label, failures", [(1, "", 0), (2, "", 1), (1, " (Declined)", 2)])
+def test_spec_commit_section_is_checked_against_the_release_pins(monkeypatch, capsys, more, label, failures):
+    fake_repos(monkeypatch)
+    monkeypatch.setattr(digestcheck, "meta_ref", lambda repo, api: "abc")
+    monkeypatch.setattr(digestcheck, "meta_stage", lambda repo, ref, eip: "Scheduled")
+    text = (f"*Spec commits not in tests v1.0.0*: EIP-8141{label}\n"
+            f"• 2026-12-24 EIP-8141{label} spec: <https://github.com/ethereum/EIPs/commit/4444444444|Update EIP-8141: x>\n"
+            f"• <https://nethermindeth.github.io/eipproof/changes.html|{more} more spec commit{'s' if more > 1 else ''}>\n")
+    report = digestcheck.Report()
+    digestcheck.check_untested(text, SNAP_API, report, None)
+    out = capsys.readouterr().out
+    assert "ok   EIP-8141 spec commit not in tests" in out and "spec commits not in tests: digest 1 shown + " in out
+    assert report.failures == failures
+
+
+@pytest.mark.parametrize("note, failures", [("_Not in the site API: test release publish dates_\n", 0), ("_releases.json could not be read._\n", 0), ("", 1)])
+def test_releases_left_out_by_the_digest_are_only_accepted_when_it_says_so(monkeypatch, capsys, note, failures):
+    stub_eips(monkeypatch)
+    monkeypatch.setattr(digestcheck, "github_releases", lambda: {"tests-hegota-devnet@v1.0.0": {"published_at": "2026-12-22T00:49:49Z"}})
+    monkeypatch.setattr(digestcheck, "stage_history", lambda repo, ref: [])
+    report = digestcheck.Report()
+    digestcheck.check_recent(f"*Last 28 days*:\n{note}*Failed tests*, newest hive run of each simulator, on v1.0.0:\n", SNAP_API, report)
+    assert report.failures == failures
+    assert ("note test releases in window: the digest says the site API lacks them" in capsys.readouterr().out) == (not failures)

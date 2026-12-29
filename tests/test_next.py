@@ -111,8 +111,14 @@ def test_old_snapshot_without_new_fields_renders(tmp_path):
     assert "consume-engine 49 failed of 34141" in out and "This snapshot has the eels/consume-engine run only." in out
     page = (tmp_path / "index.html").read_text()
     card = text(page.split('data-mark="fork-card">', 1)[1].split('<div class="tools">', 1)[0])
-    assert card.startswith(f"newest tests {NEWEST} 2026-10-27 Scheduled 8141 Nethermind")
+    assert card.startswith(f"newest tests {NEWEST} Scheduled 8141 Nethermind")
     assert all(f'class="k">{k}' not in page for k in ("devnet", "tracker", "stage moves"))
+
+
+def test_landing_card_dates_the_newest_release_by_its_github_publish_date():
+    snap = {**copy.deepcopy(SNAP), "release_date": "2026-12-21T23:56:22Z", "release_published": "2026-12-22T00:49:49Z"}
+    out = text(render.landing_card(snap))
+    assert f"newest tests {NEWEST} 2026-12-22 " in out and "2026-12-21" not in out
 
 
 def test_landing_card_names_devnet_tracker_and_recent_stage_moves():

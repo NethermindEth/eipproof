@@ -5,6 +5,7 @@ _Fork stage moves could not be read._
 • Stage added as Considered: EIP-4758
 • Stage Considered → Scheduled: EIP-8141
 • Stage dropped, was Considered: EIP-9999
+*New spec commits not in tests v2.0.0*: EIP-8141
 • EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/dc5d5fa688|Update EIP-8141: Transaction nonce check boundary>
 :warning: No Hive runs match the configured simulators.
 *Failed tests*, newest hive run of each simulator, on v2.0.0:

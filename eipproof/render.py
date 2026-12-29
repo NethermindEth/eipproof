@@ -1544,6 +1544,10 @@ def release_cell(runs):
             f'<div class="sub">{plural(len(runs), "run")} &middot; last {E(last["start"][:10])}{mark}</div></td>')
 
 
+def release_day(rel):
+    return f'published {rel["published"][:10]}' if rel.get("published") else f'commit {rel["date"][:10]}'
+
+
 def releases_html(snap):
     doc = releases_doc(snap)
     head = "<tr><th></th>" + "".join(f"<th>{a_local(client_href(c), config.CLIENT_LABEL[c])}</th>" for c in config.CLIENTS) + "</tr>"
@@ -1551,7 +1555,7 @@ def releases_html(snap):
     for rel in doc["releases"]:
         pill = ' <span class="pill ok">newest</span>' if rel["newest"] else ""
         rows.append(f'<tr id="{E(release_short(rel["tag"]))}"><th class="row">{a(rel["url"], release_short(rel["tag"]))}{pill}'
-                    f'<small>{E(rel["date"][:10])} &middot; <code>{a(gh(config.EELS_REPO, "commit", rel["commit"]), rel["commit"][:8])}</code></small></th>'
+                    f'<small>{E(release_day(rel))} &middot; <code>{a(gh(config.EELS_REPO, "commit", rel["commit"]), rel["commit"][:8])}</code></small></th>'
                     + "".join(release_cell(rel["runs"][c]) for c in config.CLIENTS) + "</tr>")
     other = ""
     if doc["other_runs"]:
@@ -1818,7 +1822,7 @@ def client_card_words(sims, entries, newest, runs, taken):
 def landing_card(snap):
     rows, newest = [], snap.get("newest_release")
     if newest:
-        date = (snap.get("release_date") or "")[:10]
+        date = (snap.get("release_published") or "")[:10]
         rows.append(kv("newest tests", (a(snap["release_url"], newest) if snap.get("release_url") else E(newest)) + (f' {E(date)}' if date else "")))
     notes = snap.get("release_notes") or {}
     if notes.get("devnet"):

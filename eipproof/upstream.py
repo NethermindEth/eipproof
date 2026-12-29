@@ -10,6 +10,7 @@ CHECK_TRIES = 3
 CHECK_BACKOFF = 2
 DISCOVERY_TIMEOUT = 15
 DEVNET_LINE = re.compile(r"^tests-[^@]+-devnet@")
+RELEASE_LINES_URL = f"{config.GITHUB}/{config.EELS_REPO}/tags"
 
 
 def problem(source, text, url):
@@ -106,7 +107,7 @@ def collect(eels_repo, tag, tag_date, dirs, listing, now=None):
     now = now or datetime.now(timezone.utc)
     outcomes = [guarded("hive", DISCOVERY, lambda: hive_group_problems(discovery_groups())),
                 guarded("hive", f"{config.HIVE}/listing.jsonl", lambda: hive_freshness_problems(listing, now)),
-                guarded("eels", f"{config.GITHUB}/{config.EELS_REPO}/tags", lambda: release_line_problems(with_retries(lambda: tag_lines(eels_repo)), tag, tag_date)),
+                guarded("eels", RELEASE_LINES_URL, lambda: release_line_problems(with_retries(lambda: tag_lines(eels_repo)), tag, tag_date)),
                 guarded("eels", tree_url(tag, config.TEST_ROOT), lambda: test_dir_problems(dirs, tag))]
     return {"source_problems": [p for found, _ in outcomes for p in found],
             "source_checks_skipped": [s for _, skipped in outcomes for s in skipped]}
