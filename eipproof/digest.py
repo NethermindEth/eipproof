@@ -722,7 +722,7 @@ def stage_group(pair, eips):
     if (start == "Proposed" and not end and len(eips) > 3) or len(names) > MAX_VISIBLE // 2:
         names = str(len(eips))
     change = f"{start} → {end}" if start and end else f"→ {end}" if end else f"{start} removed"
-    return f"{names} {escape(change)}"
+    return f"{escape(names)} {escape(change)}"
 
 
 def recent_stage_moves(api, span, per_commit=True):
@@ -737,7 +737,7 @@ def recent_stage_moves(api, span, per_commit=True):
             groups.setdefault((move["from"], move["to"]), set()).add(move["eip"])
     lines = []
     for (when, sha), groups in sorted(commits.items(), reverse=True):
-        source = link(commit_link(sha), f"EIP-{meta_eip(api)} commit") if per_commit else sha[:10]
+        source = link(commit_link(sha), f"EIP-{meta_eip(api)} commit") if per_commit else escape(sha[:10])
         changes = "; ".join(stage_group(pair, groups[pair]) for pair in sorted(groups, key=move_order))
         lines.append(f'• {when:%Y-%m-%d} {source}: {changes}')
     return lines
@@ -754,6 +754,10 @@ def recent_spec_commits(api, span, limit):
     return lines
 
 
+def release_warning(api):
+    return kept(["_releases.json could not be read._"]) if api.get("release_error") else []
+
+
 def missing_facts(api):
     rows = api["eips"]["eips"]
     missing = ["test releases"] if api_releases(api) is None and not api.get("release_error") else []
@@ -764,8 +768,7 @@ def recent_lines(api, spec_limit=MAX_SPEC_COMMITS, per_commit=True, release_link
     span = window(api)
     facts = kept(recent_releases(api, span, release_links) + recent_stage_moves(api, span, per_commit)) + loose(recent_spec_commits(api, span, spec_limit), "spec commits")
     missing = missing_facts(api)
-    if api.get("release_error"):
-        facts += kept(["_releases.json could not be read._"])
+    facts += release_warning(api)
     notes = kept([f'_Not in the site API: {", ".join(missing)}_'] if missing else [] if facts else ["• no dated changes"])
     return kept([f"*Last {WINDOW_DAYS} days*:"]) + facts + notes
 
@@ -793,6 +796,7 @@ def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True
         return kept([reset_line(reason)]), recent_lines(api, spec_limit, per_commit, release_links), False
     now = state(api)
     lines = change_lines(api, prev, now, spec_limit=spec_limit, per_commit=per_commit, compact=compact)
+    lines += release_warning(api)
     quiet = not lines and full_results(api) and not source_problems(api) and all(prev[k] == now[k] for k in ("results", "pending", "behind", "stages"))
     return [], kept([since(prev) + ":"]) + (lines or kept(["• See current results below."])), quiet
 
@@ -835,10 +839,10 @@ def compose(api, prev, spec_prs_failure, reason, fit, levels):
         lines = trimmed(detail(api, prev, reason, levels, compact), last, fit, drops)
         if fit(lines):
             return lines
-    return protected_summary(api, lines, fit)
+    return protected_summary(lines, fit)
 
 
-def protected_summary(api, lines, fit):
+def protected_summary(lines, fit):
     essential = [row for row in lines if row[2] in ("title", "changes")]
     summary = on("notes", kept([link(config.SITE_ROOT + "/", "See the site for client results and other details.")]))
     if fit(essential + summary):
@@ -1071,18 +1075,20 @@ def post(api, prev, now, reason=None, check_release=False):
 
 
 def failed_post(reason):
-    api = {"errors": [reason]}
-    lines = unavailable_lines(api, None)
-    found = blocks(header_text(api, "no current data"), lines)
+    title = f"{config.META_NAME} weekly · no current data"
+    warning = f":warning: {escape(reason)}"
+    found = [{"type": "header", "text": {"type": "plain_text", "text": title}}, section([warning])]
     return {"kind": "unavailable", "state": None, "preview": preview(found),
-            "payload": slack_payload(notification(api, "unavailable", None, None), found),
-            "fallback": slack_payload(lines_text(texts_of(lines)))}
+            "payload": slack_payload(f"{title} · {warning}", found), "fallback": slack_payload(preview(found))}
 
 
 def compose_post(api, prev, now, reason=None):
     kind, text_lines, block_lines, new_state, header = message(api, prev, now, reason)
     found = blocks(header, block_lines)
-    return {"kind": kind, "state": new_state, "preview": preview(found),
+    text = preview(found)
+    if not text_fits(text_lines) or len(visible(text)) > MAX_VISIBLE:
+        return failed_post("digest could not be built from the site data")
+    return {"kind": kind, "state": new_state, "preview": text,
             "payload": slack_payload(notification(api, kind, prev, now, reason), found),
             "fallback": slack_payload(lines_text(texts_of(text_lines)))}
 

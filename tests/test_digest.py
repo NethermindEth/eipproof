@@ -1163,10 +1163,11 @@ def test_malformed_nested_fields_prevent_state_write(tmp_path, break_field):
     assert found["kind"] == "unavailable" and found["state"] is None
 
 
-def test_cli_composition_exception_logs_trace_and_still_writes_notice(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("component", ["compose", "notification", "blocks"])
+def test_cli_composition_exception_logs_trace_and_still_writes_notice(tmp_path, monkeypatch, capsys, component):
     def fail(*args):
         raise RuntimeError("unexpected detail")
-    monkeypatch.setattr(digest, "compose", fail)
+    monkeypatch.setattr(digest, component, fail)
     monkeypatch.setattr(digest, "clock", lambda: NOW_LIVE)
     state, mode, payload = (tmp_path / name for name in ("state", "mode", "payload"))
     cli.main(["digest", "--api", str(write_api(tmp_path)), "--state-out", str(state), "--mode-out", str(mode), "--payload-out", str(payload)])
@@ -1182,6 +1183,8 @@ def test_unreadable_releases_are_distinct_from_an_older_schema(tmp_path):
     found = digest.post(digest.load(str(path)), None, NOW_LIVE)
     assert found["kind"] == "normal" and "releases.json could not be read" in found["preview"]
     assert "Not in the site API" not in found["preview"]
+    api = digest.load(str(path))
+    assert "releases.json could not be read" in digest.post(api, last_week(api), NOW_LIVE)["preview"]
 
 
 @pytest.mark.parametrize("url", [None, "file:///x", "http://", "https:///", "https://bad|<!channel>", "https://x>a", "http://a b", "https://x\ny"])
@@ -1237,3 +1240,11 @@ def test_single_overlong_line_does_not_make_an_oversized_section():
     parts = digest.chunks(["a", "x" * 6020, "b"])
     assert all(len("\n".join(part)) <= 3000 for part in parts)
     assert "".join("".join(part) for part in parts) == "a" + "x" * 6020 + "b"
+
+
+def test_oversized_source_errors_do_not_bypass_slack_limits(tmp_path):
+    api = live(tmp_path)
+    api["status"]["source_problems"] = [{**PROBLEMS[0], "problem": "X" * 4000}]
+    found = digest.post(api, last_week(api), NOW_LIVE)
+    assert found["kind"] == "unavailable" and not found["state"]
+    assert all(len(digest.visible(text)) <= 1800 for text in [found["preview"], found["fallback"]["text"]])
