@@ -1,3 +1,8 @@
+import io
+import urllib.error
+
+import pytest
+
 from eipproof import digest, digestcheck
 
 RUN = {"simulator": "eels/consume-engine", "release": "tests-hegota-devnet@v1.0.0", "ntests": 10, "fails": 2, "complete": True,
@@ -343,3 +348,67 @@ def test_anchors_are_read_from_the_local_site_of_a_local_api(tmp_path, monkeypat
     assert "FAIL anchor: #reproduce on https://nethermindeth.github.io/eipproof/client-besu.html" in out
     assert report.failures == 1
     assert digestcheck.local_site("https://nethermindeth.github.io/eipproof/api") is None
+
+
+class ServedPage(io.BytesIO):
+    status = 200
+
+
+@pytest.fixture
+def pages(monkeypatch):
+    reads, delays = {}, []
+
+    def serve(responses):
+        def urlopen(request, timeout):
+            outcomes = responses[request.full_url]
+            reads[request.full_url] = reads.get(request.full_url, 0) + 1
+            outcome = outcomes[min(reads[request.full_url], len(outcomes)) - 1]
+            if isinstance(outcome, Exception):
+                raise outcome
+            return ServedPage(outcome.encode())
+        monkeypatch.setattr(digestcheck.urllib.request, "urlopen", urlopen)
+        return delays
+
+    monkeypatch.setattr(digestcheck, "status_of", lambda url: 200)
+    monkeypatch.setattr(digestcheck.time, "sleep", delays.append)
+    digestcheck.page_ids.cache_clear()
+    yield serve
+    digestcheck.page_ids.cache_clear()
+
+
+RETH_PAGE = "https://nethermindeth.github.io/eipproof/client-reth.html"
+BESU_PAGE = "https://nethermindeth.github.io/eipproof/client-besu.html"
+
+
+def unavailable(url):
+    return urllib.error.HTTPError(url, 503, "Service Unavailable", {}, None)
+
+
+def test_an_anchor_page_is_read_again_after_a_transient_failure(pages, capsys):
+    delays = pages({RETH_PAGE: [TimeoutError("timed out"), '<section id="reproduce"></section>']})
+    report = digestcheck.Report()
+    digestcheck.check_links(REPRODUCE, report)
+    assert f"ok   anchor: #reproduce on {RETH_PAGE}" in capsys.readouterr().out
+    assert (report.failures, report.unchecked, delays) == (0, 0, [1])
+
+
+def test_an_unreadable_anchor_page_is_not_checked_and_later_links_are(pages, capsys):
+    delays = pages({BESU_PAGE: [unavailable(BESU_PAGE)] * 3 + ['<section id="next"></section>'],
+                    RETH_PAGE: ['<section id="reproduce"></section>']})
+    text = f"<{BESU_PAGE}#next|next> {REPRODUCE}"
+    report = digestcheck.Report()
+    digestcheck.check_links(text, report)
+    out = capsys.readouterr().out
+    assert f"could not check anchor: #next on 503 {BESU_PAGE}" in out
+    assert f"ok   anchor: #reproduce on {RETH_PAGE}" in out
+    assert (report.failures, report.unchecked, delays) == (0, 1, [1, 2])
+    digestcheck.check_links(text, report)
+    assert f"ok   anchor: #next on {BESU_PAGE}" in capsys.readouterr().out
+
+
+def test_a_read_page_without_the_anchor_is_a_failed_check(pages, capsys):
+    pages({RETH_PAGE: ['<section id="next"></section>']})
+    report = digestcheck.Report()
+    digestcheck.check_links(REPRODUCE, report)
+    assert f"FAIL anchor: #reproduce on {RETH_PAGE}" in capsys.readouterr().out
+    assert (report.failures, report.unchecked) == (1, 0)

@@ -104,11 +104,41 @@ def status_of(url):
         return sources.failure_text(e)
 
 
+def transient(code):
+    return not isinstance(code, int) or 500 <= code < 600 or code in (408, 429)
+
+
+def retried(read):
+    for attempt in range(3):
+        if attempt:
+            time.sleep(attempt)
+        code, value = read()
+        if not transient(code):
+            break
+    return code, value
+
+
+class UnreadablePage(Exception):
+    pass
+
+
+def page_read(url):
+    request = urllib.request.Request(url, headers=sources.UA)
+    try:
+        with urllib.request.urlopen(request, timeout=60) as r:
+            return r.status, frozenset(re.findall(r'\bid="([^"]+)"', r.read().decode("utf-8", "replace")))
+    except urllib.error.HTTPError as e:
+        return e.code, None
+    except (OSError, http.client.HTTPException) as e:
+        return sources.failure_text(e), None
+
+
 @functools.lru_cache(maxsize=None)
 def page_ids(url):
-    request = urllib.request.Request(url, headers=sources.UA)
-    with urllib.request.urlopen(request, timeout=60) as r:
-        return frozenset(re.findall(r'\bid="([^"]+)"', r.read().decode("utf-8", "replace")))
+    code, ids = retried(lambda: page_read(url))
+    if code != 200:
+        raise UnreadablePage(f"{code} {url}")
+    return ids
 
 
 def local_ids(site, url):
@@ -119,21 +149,19 @@ def local_ids(site, url):
 
 def check_links(text, report, site=None):
     for url in sorted({html.unescape(u) for u, _ in LINK.findall(text)}):
-        for attempt in range(3):
-            if attempt:
-                time.sleep(attempt)
-            code = status_of(url)
-            transient = not isinstance(code, int) or 500 <= code < 600 or code in (408, 429)
-            if not transient:
-                break
-        if transient or code == 403:
+        code, _ = retried(lambda: (status_of(url), None))
+        if transient(code) or code == 403:
             report.unavailable("link", f"{code} {url}")
         else:
             report.check(code == 200, "link", f"{code} {url}")
         page, _, anchor = url.partition("#")
         if code == 200 and anchor and page.startswith(config.SITE_ROOT + "/"):
-            ids = local_ids(site, page) if site else page_ids(page)
-            report.check(anchor in ids, "anchor", f"#{anchor} on {page}" + (f" in {site}" if site else ""))
+            try:
+                ids = local_ids(site, page) if site else page_ids(page)
+            except UnreadablePage as e:
+                report.unavailable("anchor", f"#{anchor} on {e}")
+            else:
+                report.check(anchor in ids, "anchor", f"#{anchor} on {page}" + (f" in {site}" if site else ""))
 
 
 def result_file(run):
