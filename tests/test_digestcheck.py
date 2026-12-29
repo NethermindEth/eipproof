@@ -4,15 +4,15 @@ RUN = {"simulator": "eels/consume-engine", "release": "tests-hegota-devnet@v1.0.
        "url": "https://hive.ethpandaops.io/hegota/suite.html?suiteid=r.json&suitename=eels%2Fconsume-engine"}
 RESULTS = {"tests/bogota/eip8141_frames/test_a.py::test_bad[x]": False, "tests/bogota/eip8141_frames/test_a.py::test_bad[y]": False,
            "tests/bogota/eip8141_frames/test_a.py::test_ok[z]": True}
-TEXT = """*<https://nethermindeth.github.io/eipproof/client-reth.html|Reth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=r.json|2 engine>
+REPRODUCE = "<https://nethermindeth.github.io/eipproof/client-reth.html#reproduce|reproduce>"
+TEXT = f"""*<https://nethermindeth.github.io/eipproof/client-reth.html|Reth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=r.json|2 engine> · {REPRODUCE}
 _engine failures:_ EIP-8141 `test_bad` 2
-*Reproduce*: hive command on the page of <https://nethermindeth.github.io/eipproof/client-reth.html#reproduce|Reth>
 """
 
 
 def fake_api():
     clients = {c: {"cells": [], "runs": []} for c in digest.config.CLIENTS}
-    clients["reth"]["runs"] = [RUN]
+    clients["reth"]["runs"] = [{**RUN, "reproduce": {"command": "./hive", "group": {}}}]
     return {"clients": clients, "eips": {"newest_release": RUN["release"]}}
 
 
@@ -31,6 +31,16 @@ def test_counts_and_groups_that_match_hive_pass(monkeypatch, capsys):
     assert "ok   reth engine: digest 2 failed, hive result JSON 2/10 (r.json)" in out
     assert "ok   reth engine link: https://hive.ethpandaops.io/hegota/suite.html?suiteid=r.json" in out
     assert "ok   reth group: EIP-8141 test_bad: digest 2, hive result JSON 2" in out
+    assert "ok   reth reproduce: https://nethermindeth.github.io/eipproof/client-reth.html#reproduce, API command: True" in out
+
+
+def test_a_reproduce_link_without_a_command_in_the_api_fails(monkeypatch, capsys):
+    stub(monkeypatch, 2)
+    api = fake_api()
+    del api["clients"]["reth"]["runs"][0]["reproduce"]
+    report = digestcheck.Report()
+    digestcheck.check_clients(TEXT, api, report, {})
+    assert report.failures == 1 and "FAIL reth reproduce: " in capsys.readouterr().out
 
 
 def test_a_count_that_differs_from_hive_fails(monkeypatch, capsys):
@@ -56,7 +66,7 @@ def test_more_groups_and_an_unknown_part_are_checked(monkeypatch, capsys):
 
 def test_a_line_with_an_unrecognised_number_fails():
     report = digestcheck.Report()
-    text = TEXT + "*Devnet*: hive images under test: hegota-devnet-1\n• Reth: 5 regressions since Monday\n_Left out to fit Slack: spec commits after 3; <https://x|see the site>._\n"
+    text = TEXT + "*Devnet*: images under test: hegota-devnet-1\nHegotá weekly · 2026-12-28\n• Reth: 5 regressions since Monday\n_Left out to fit Slack: spec commits after 3; <https://x|see the site>._\n"
     digestcheck.check_unrecognised(text, report)
     assert report.failures == 1
 
@@ -65,7 +75,9 @@ def test_every_line_of_the_goldens_is_recognised():
     import glob
     import os
     report = digestcheck.Report()
-    for path in sorted(glob.glob(os.path.join(os.path.dirname(__file__), "fixtures", "digest*.golden.txt"))):
+    paths = glob.glob(os.path.join(os.path.dirname(__file__), "fixtures", "digest*.golden.txt"))
+    assert len([p for p in paths if p.endswith(".blocks.golden.txt")]) >= 7
+    for path in sorted(paths):
         digestcheck.check_unrecognised(open(path).read(), report)
     assert report.failures == 0
 
@@ -139,3 +151,66 @@ def test_new_line_types_are_recognised_and_a_stray_number_is_not():
              "*Scheduled*: EIP-8141 · <https://x|19 Considered>", "• Stage commits: <https://github.com/ethereum/EIPs/commits/master/EIPS/eip-8081.md|EIP-8081 log>"]
     digestcheck.check_unrecognised("\n".join(lines) + "\n*Scheduled*: EIP-8141 and 3 more\n", report)
     assert report.failures == 1
+
+
+PAYLOAD = __import__("os").path.join(__import__("os").path.dirname(__file__), "fixtures", "digest-first.payload.golden.json")
+
+
+def test_the_golden_payload_keeps_every_slack_limit(capsys):
+    import json
+    report = digestcheck.Report()
+    digestcheck.check_payload(json.load(open(PAYLOAD)), report)
+    out = capsys.readouterr().out
+    assert report.failures == 0
+    assert "ok   block count: 9 of at most 50" in out and "ok   visible length: " in out and "ok   section 1: " in out
+
+
+def test_a_payload_over_a_slack_limit_fails(capsys):
+    import json
+    payload = json.load(open(PAYLOAD))
+    payload["blocks"][0]["text"]["text"] = "H" * 151
+    payload["blocks"][1]["text"]["text"] = "x" * 3001
+    payload["blocks"][2]["expand"] = False
+    payload["text"] += " <https://x|y>"
+    report = digestcheck.Report()
+    digestcheck.check_payload(payload, report)
+    out = capsys.readouterr().out
+    assert "FAIL header block: 151 of at most 150" in out and "FAIL section 1: 3001 of at most 3000" in out
+    assert "FAIL section 2: " in out and "FAIL notification without URLs" in out and "FAIL visible length" in out
+    assert report.failures == 5
+
+
+def test_read_digest_takes_a_payload_or_a_text(tmp_path):
+    text, payload = digestcheck.read_digest(PAYLOAD)
+    assert payload["text"].startswith("Hegotá weekly · ") and text == digest.preview(payload["blocks"])
+    (tmp_path / "d.txt").write_text("Hegotá weekly · 2026-12-28\n")
+    assert digestcheck.read_digest(str(tmp_path / "d.txt")) == ("Hegotá weekly · 2026-12-28\n", None)
+
+
+def test_notification_counts_are_checked_and_a_stray_number_fails(monkeypatch, capsys):
+    stub(monkeypatch, 2)
+    monkeypatch.setattr(digestcheck.sources, "remote_tags", lambda repo: ["tests-hegota-devnet@v1.0.0"])
+    monkeypatch.setattr(digestcheck.index, "newest_release", lambda tags: tags[0])
+    api = fake_api()
+    api["eips"]["snapshot"] = "2026-12-28T23:51:04Z"
+    report = digestcheck.Report()
+    digestcheck.check_notification("Hegotá weekly · 2026-12-28 · tests-hegota-devnet@v1.0.0 · failing: Reth 2 engine · 4 things", api, report, {})
+    out = capsys.readouterr().out
+    assert "ok   notification day" in out and "ok   notification release" in out and "ok   reth engine: digest 2 failed" in out
+    assert "FAIL notification: unrecognised part '4 things'" in out
+    assert report.failures == 1
+
+
+def test_header_day_and_devnet_links_are_checked(monkeypatch, capsys):
+    monkeypatch.setattr(digestcheck, "github_releases", lambda: {RUN["release"]: {"body": "devnet hegota-devnet-1, tracker https://github.com/ethereum/execution-specs/issues/4191"}})
+    api = {"eips": {"snapshot": "2026-12-28T23:51:04Z", "newest_release": RUN["release"]}}
+    text = ("Hegotá weekly · 2026-12-29\n*Devnet*: <https://notes.ethereum.org/@ethpandaops/hegota-devnet-1|hegota-devnet-1 spec> · images under test: hegota-devnet-1"
+            " · <https://github.com/ethereum/execution-specs/issues/4192|test release tracker>\n")
+    report = digestcheck.Report()
+    digestcheck.check_header(text, api, report)
+    digestcheck.check_devnet_links(text, api, report)
+    out = capsys.readouterr().out
+    assert "FAIL snapshot day: digest 2026-12-29" in out and "ok   devnet spec: hegota-devnet-1" in out
+    assert "FAIL test release tracker: https://github.com/ethereum/execution-specs/issues/4192" in out
+    assert digestcheck.IMAGES.match(text.splitlines()[1]).group(1) == "hegota-devnet-1"
+    assert report.failures == 2

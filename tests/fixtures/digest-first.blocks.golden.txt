@@ -1,0 +1,23 @@
+Hegotá weekly · 2026-12-28
+Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0|tests-hegota-devnet@v1.0.0>
+*Last 28 days*:
+• Test releases tests-hegota-devnet: <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0|v1.0.0> 2026-12-21 · <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v0.1.0|v0.1.0> 2026-12-11
+• 2026-12-11 <https://github.com/ethereum/EIPs/commit/c4f09a4f00|EIP-8081 commit>: EIP-8483 → Scheduled
+• 2026-12-26 EIP-8483 spec: <https://github.com/ethereum/EIPs/commit/7107043e00|Update EIP-8483: hegota-devnet-2 updates>
+• 2026-12-24 EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/ab15ef2300|Update EIP-8141: allow &lt;self&gt; deploy &amp; more>
+• 2026-12-22 EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/3c628d5200|Update EIP-8141: add forward compatibility section>
+*Failed tests*, newest hive run of each simulator, on v1.0.0:
+*<https://nethermindeth.github.io/eipproof/client-go-ethereum.html|Geth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-2.json|2 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-2.json|2 enginex> · 0 rlp · 0 wirex
+_engine failures:_ EIP-8141 `test_invalid_tx_fields` 2
+*<https://nethermindeth.github.io/eipproof/client-reth.html|Reth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-7.json|7 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-7.json|7 enginex> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=rlp-6.json|6 rlp> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-439.json|439 wirex>
+_engine failures:_ EIP-7928 `test_bal_invalid_ordering` 3 · `test_high_gas_price_paris` 1 · EIP-1559 `test_invalid_chain_id` 1 · <https://nethermindeth.github.io/eipproof/client-reth.html|2 more>
+*<https://nethermindeth.github.io/eipproof/client-besu.html|Besu>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-53.json|53 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-53.json|53 enginex> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=rlp-52.json|52 rlp> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-170.json|170 wirex>
+_engine failures:_ EIP-4844 `test_fork_transition_excess_blob_gas_post_blob_genesis` 36 · EIP-7918 `test_reserve_price_at_transition` 11 · EIP-8565 `test_vouch_reset_around_system_call` 4 · <https://nethermindeth.github.io/eipproof/client-besu.html|1 more>
+*0 failed* in engine, enginex, rlp, wirex: Nethermind, ethrex
+*Tests behind spec*, commits for test authors to cover:
+• <https://github.com/ethereum/EIPs/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...ab15ef2300000000000000000000000000000000|EIP-8141>: 2 commits
+• <https://github.com/ethereum/EIPs/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...7107043e00000000000000000000000000000000|EIP-8483>: 1 commit
+*Scheduled*: EIP-8141, EIP-8483 · <https://nethermindeth.github.io/eipproof/|1 Considered>
+*Devnet*: <https://notes.ethereum.org/@ethpandaops/hegota-devnet-1|hegota-devnet-1 spec> · images under test: hegota-devnet-1 · <https://github.com/ethereum/execution-specs/issues/4191|test release tracker>
+_First post in this format: client results are compared from the next post._
+<https://nethermindeth.github.io/eipproof/|eipproof> · <https://nethermindeth.github.io/eipproof/changes.html|3 open spec PRs>

@@ -14,6 +14,12 @@ from .chain import release_short
 
 LINK = re.compile(r"<([^|>]+)\|([^>]+)>")
 TITLE = re.compile(r"^\*.+ weekly\* · (\d{4}-\d\d-\d\d \d\d:\d\d) UTC$")
+HEADER = re.compile(r"^.+ weekly · (\d{4}-\d\d-\d\d)$")
+PART_REPRODUCE = re.compile(r"^<([^|>]+)\|reproduce>$")
+NOTIFICATION = re.compile(r"^(.+) weekly · (\d{4}-\d\d-\d\d) · (\S+) · (.+)$")
+NOTE_CLIENT = re.compile(r"^(\S+) (\d+) (\w+)$")
+DEVNET_SPEC = re.compile(r"<(https://notes\.ethereum\.org/@ethpandaops/([^|>]+))\|(\S+) spec>")
+DEVNET_TRACKER = re.compile(r"<(https://github\.com/ethereum/execution-specs/issues/\d+)\|test release tracker>")
 CLIENT_LINE = re.compile(r"^\*<[^|]+\|([^>]+)>\*: (.+)$")
 PART_COUNT = re.compile(r"^<([^|>]+)\|(\d+) (\w+)>$")
 PART_ZERO = re.compile(r"^0 (\w+)$")
@@ -32,7 +38,7 @@ SPEC = re.compile(r"^• EIP-(\d+) spec: <https://github\.com/ethereum/EIPs/comm
 RESULT_CHANGE = re.compile(r"^• (\S+) (\w+): (?:\d+ → (\d+) failed|complete run again, (\d+) failed|no complete run \(was \d+ failed\))$")
 NEW_RELEASE = re.compile(r"^• New test release <[^|]+\|([^>]+)> \(was [^)]+\); client results are compared from the next post$")
 TITLE_RELEASE = re.compile(r"^Tests <[^|]+\|([^>]+)>$")
-IMAGES = re.compile(r"^\*Devnet\*: hive images under test: (\S+)$")
+IMAGES = re.compile(r"^\*Devnet\*: (?:<[^|>]+\|\S+ spec> · )?images under test: (\S+?)(?: · <[^|>]+\|test release tracker>)?$")
 OTHER_IMAGE = re.compile(r"^• (\S+) image: (\S+)$")
 FOOTER = re.compile(r"^<[^|]+\|eipproof> · <[^|]+\|(?:(\d+) open spec PRs?|open spec PR list could not be read)>$")
 RECENT_HEAD = re.compile(r"^\*Last (\d+) days\*:$")
@@ -51,7 +57,7 @@ TEXT_ONLY = [re.compile(p) for p in (r"^_Left out to fit Slack: .+\._$", r"^(?:\
                                        r"^• <[^|]+\|[A-Za-z][\w-]*>: (?!\d).+$", r"^:warning: .+$",
                                        r"^• Stage commits: <https://github\.com/ethereum/EIPs/commits/master/EIPS/eip-\d+\.md\|EIP-\d+ log>$")]
 LABELS = {v: k for k, v in config.CLIENT_LABEL.items()}
-KNOWN = [TITLE, CLIENT_LINE, CLEAN_LINE, GROUPS, CLIENTS_HEAD, BEHIND, BEHIND_SUMMARY, STAGE, SPEC, RESULT_CHANGE, NEW_RELEASE,
+KNOWN = [TITLE, HEADER, CLIENT_LINE, CLEAN_LINE, GROUPS, CLIENTS_HEAD, BEHIND, BEHIND_SUMMARY, STAGE, SPEC, RESULT_CHANGE, NEW_RELEASE,
          TITLE_RELEASE, IMAGES, OTHER_IMAGE, FOOTER, RECENT_HEAD, RECENT_RELEASES, RECENT_STAGE, GROUPED_STAGE, RECENT_SPEC, SCOPE]
 
 
@@ -137,6 +143,10 @@ def check_part(api, client, part, report, cache):
         run = api_run(api, client, m.group(2))
         ok = run is None if not m.group(1) else bool(run) and not run.get("complete")
         report.check(ok, f"{client} {m.group(2)}", part)
+    elif (m := PART_REPRODUCE.match(part)):
+        url = html.unescape(m.group(1))
+        has = any(r.get("reproduce") and r.get("fails") for r in api["clients"][client].get("runs") or [])
+        report.check(has and url == f"{config.SITE_ROOT}/client-{client}.html#reproduce", f"{client} reproduce", f"{url}, API command: {has}")
     elif (m := PART_OLD.match(part)):
         run = api_run(api, client, m.group(1)) or {}
         report.check(str(run.get("release", "")).endswith("@" + m.group(2)), f"{client} {m.group(1)}", f"digest {part}, API {run.get('release')}")
@@ -211,6 +221,86 @@ def check_title(text, api, report):
     for line in text.splitlines():
         if (m := TITLE.match(line)):
             report.check(m.group(1) == digest.utc(api["eips"]["snapshot"], "%Y-%m-%d %H:%M"), "snapshot time", f"digest {m.group(1)}, API {api['eips']['snapshot']}")
+
+
+def check_header(text, api, report):
+    for line in text.splitlines():
+        if (m := HEADER.match(line)):
+            report.check(m.group(1) == digest.day(api["eips"]["snapshot"]), "snapshot day", f"digest {m.group(1)}, API {api['eips']['snapshot']}")
+
+
+def check_devnet_links(text, api, report):
+    specs, trackers = DEVNET_SPEC.findall(text), DEVNET_TRACKER.findall(text)
+    if not specs and not trackers:
+        return
+    newest = api["eips"]["newest_release"]
+    notes = (github_releases().get(newest) or {}).get("body") or ""
+    for url, slug, name in specs:
+        report.check(slug == name and name in notes, "devnet spec", f"{name}: named in the {newest} release notes: {name in notes}")
+    for url in trackers:
+        report.check(url in notes, "test release tracker", f"{url}: in the {newest} release notes: {url in notes}")
+
+
+def check_notification(note, api, report, cache):
+    m = NOTIFICATION.match(note)
+    if m is None:
+        report.check(not re.search(r"\d", note) or note.endswith("no current data") or " weekly · no current data · :warning: " in note,
+                     "notification", note)
+        return
+    report.check(m.group(2) == digest.day(api["eips"]["snapshot"]), "notification day", f"digest {m.group(2)}, API {api['eips']['snapshot']}")
+    newest = index.newest_release(sources.remote_tags(config.EELS_REPO))
+    report.check(m.group(3) == newest, "notification release", f"digest {m.group(3)}, execution-specs tags {newest}")
+    for part in m.group(4).split(" · "):
+        check_notification_part(part, api, report, cache)
+
+
+def check_notification_part(part, api, report, cache):
+    if part.startswith("failing: "):
+        for item in part.removeprefix("failing: ").split(", "):
+            c = NOTE_CLIENT.match(item)
+            if c and c.group(1) in LABELS:
+                check_count(api, LABELS[c.group(1)], c.group(3), int(c.group(2)), None, report, cache)
+            else:
+                report.check(False, "notification client", f"unrecognised {item!r}")
+    elif part == "all clients clean":
+        for client in config.CLIENTS:
+            for sim in digest.simulators_of(api, client):
+                check_count(api, client, digest.sim_name(sim), 0, None, report, cache)
+    elif part.startswith("no changes since "):
+        print(f"note {part}: compared with the saved state of the earlier post, no primary source")
+    elif re.search(r"\d", part) and not part.startswith(":warning: "):
+        report.check(False, "notification", f"unrecognised part {part!r}")
+
+
+def check_payload(payload, report):
+    found = payload.get("blocks") or []
+    report.check(0 < len(found) <= digest.MAX_BLOCKS, "block count", f"{len(found)} of at most {digest.MAX_BLOCKS}")
+    header = found[0] if found else {}
+    report.check(header.get("type") == "header" and header["text"]["type"] == "plain_text" and len(header["text"]["text"]) <= digest.MAX_HEADER,
+                 "header block", f"{len(header.get('text', {}).get('text', ''))} of at most {digest.MAX_HEADER} characters")
+    for n, block in enumerate(found[1:], 1):
+        if block["type"] == "section":
+            size = len(block["text"]["text"])
+            report.check(block["text"]["type"] == "mrkdwn" and block.get("expand") is True and 0 < size <= digest.MAX_SECTION,
+                         f"section {n}", f"{size} of at most {digest.MAX_SECTION} characters, expand {block.get('expand')}")
+        elif block["type"] == "context":
+            sizes = [len(e["text"]) for e in block["elements"]]
+            report.check(len(sizes) <= digest.MAX_CONTEXT_ELEMENTS and max(sizes) <= digest.MAX_SECTION, f"context {n}", f"{len(sizes)} elements of {sizes} characters")
+        else:
+            report.check(False, f"block {n}", f"unexpected type {block['type']}")
+    shown = len(digest.visible(digest.preview(found)))
+    report.check(shown <= digest.MAX_VISIBLE, "visible length", f"{shown} of at most {digest.MAX_VISIBLE}")
+    report.check(payload.get("unfurl_links") is False and payload.get("unfurl_media") is False, "unfurl", "links and media not unfurled")
+    report.check("://" not in payload.get("text", "") and "<" not in payload.get("text", ""), "notification without URLs", payload.get("text", ""))
+
+
+def read_digest(path):
+    raw = open(path).read()
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return raw, None
+    return digest.preview(payload["blocks"]), payload
 
 
 def check_footer(text, api, report):
@@ -455,11 +545,14 @@ def check_spec(text, api, report):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m eipproof.digestcheck", description="check every link and number of a digest preview against its sources")
-    p.add_argument("digest", help="digest text, as printed by eipproof.cli digest")
+    p.add_argument("digest", help="Slack payload written by eipproof.cli digest --payload-out, or the text it prints")
     p.add_argument("--api", required=True, help="the site API the digest was made from, URL or directory")
     args = p.parse_args(argv)
-    text = open(args.digest).read()
+    text, payload = read_digest(args.digest)
     api, report, cache = digest.load(args.api), Report(), {}
+    if payload is not None:
+        check_payload(payload, report)
+        check_notification(payload["text"], api, report, cache)
     check_links(text, report)
     check_release(text, report)
     check_clients(text, api, report, cache)
@@ -467,6 +560,8 @@ def main(argv=None):
     check_images(text, api, report, cache)
     check_spec(text, api, report)
     check_title(text, api, report)
+    check_header(text, api, report)
+    check_devnet_links(text, api, report)
     check_footer(text, api, report)
     check_recent(text, api, report)
     check_scope(text, report)

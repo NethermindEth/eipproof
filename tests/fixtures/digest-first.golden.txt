@@ -1,6 +1,6 @@
 *Hegotá weekly* · 2026-12-28 23:04 UTC
 Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0|tests-hegota-devnet@v1.0.0>
-_Comparison reset: no saved state from an earlier post; client results not compared._
+_First post in this format: client results are compared from the next post._
 *Last 28 days*:
 • Test releases tests-hegota-devnet: <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0|v1.0.0> 2026-12-21 · <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v0.1.0|v0.1.0> 2026-12-11
 • 2026-12-11 <https://github.com/ethereum/EIPs/commit/c4f09a4f00|EIP-8081 commit>: EIP-8483 → Scheduled
@@ -19,6 +19,5 @@ _engine failures:_ EIP-4844 `test_fork_transition_excess_blob_gas_post_blob_gene
 • <https://github.com/ethereum/EIPs/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...ab15ef2300000000000000000000000000000000|EIP-8141>: 2 commits
 • <https://github.com/ethereum/EIPs/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...7107043e00000000000000000000000000000000|EIP-8483>: 1 commit
 *Scheduled*: EIP-8141, EIP-8483 · <https://nethermindeth.github.io/eipproof/|1 Considered>
-*Devnet*: hive images under test: hegota-devnet-1
-<https://notes.ethereum.org/@ethpandaops/hegota-devnet-1|hegota-devnet-1 spec> · <https://github.com/ethereum/execution-specs/issues/4191|test release tracker>
+*Devnet*: <https://notes.ethereum.org/@ethpandaops/hegota-devnet-1|hegota-devnet-1 spec> · images under test: hegota-devnet-1 · <https://github.com/ethereum/execution-specs/issues/4191|test release tracker>
 <https://nethermindeth.github.io/eipproof/|eipproof> · <https://nethermindeth.github.io/eipproof/changes.html|3 open spec PRs>

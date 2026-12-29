@@ -122,7 +122,7 @@ def test_cli_prints_text_and_writes_state(tmp_path, capsys, monkeypatch):
     prev.write_text(json.dumps(week_before(digest.state(digest.load(API)))))
     out, mode = tmp_path / "state.json", tmp_path / "mode.txt"
     cli.main(["digest", "--api", str(api), "--prev", str(prev), "--state-out", str(out), "--mode-out", str(mode)])
-    assert capsys.readouterr().out == open(os.path.join(FIXTURES, "digest-week.golden.txt")).read()
+    golden("digest-week.blocks.golden.txt", capsys.readouterr().out)
     assert json.loads(out.read_text()) == digest.state(digest.load(API))
     assert mode.read_text() == "normal\n"
 
@@ -130,7 +130,7 @@ def test_cli_prints_text_and_writes_state(tmp_path, capsys, monkeypatch):
 def test_cli_ignores_a_missing_prev_file(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(digest, "clock", lambda: NOW)
     cli.main(["digest", "--api", str(live_api(tmp_path)), "--prev", str(tmp_path / "none.json")])
-    assert capsys.readouterr().out == open(os.path.join(FIXTURES, "digest.golden.txt")).read()
+    golden("digest.blocks.golden.txt", capsys.readouterr().out)
 
 
 def test_healthy_api_is_normal_and_unchanged(tmp_path):
@@ -280,7 +280,7 @@ def test_corrupt_prev_is_no_prev(tmp_path, capsys, monkeypatch, content, reason)
     prev.write_text(content)
     assert digest.saved_state(str(prev)) == (None, reason)
     cli.main(["digest", "--api", str(live_api(tmp_path)), "--prev", str(prev)])
-    expected = open(os.path.join(FIXTURES, "digest.golden.txt")).read().replace(digest.NO_STATE, reason)
+    expected = open(os.path.join(FIXTURES, "digest.blocks.golden.txt")).read().replace(digest.FIRST_POST, digest.reset_line(reason))
     assert capsys.readouterr().out == expected
 
 
@@ -554,7 +554,7 @@ def test_quiet_week_matches_golden(tmp_path):
 def test_first_post_without_state_matches_golden(tmp_path):
     kind, text, new_state = run_digest(live(tmp_path), None, digest.NO_STATE)
     golden("digest-first.golden.txt", text)
-    assert "_Comparison reset: no saved state from an earlier post; client results not compared._" in text
+    assert "_First post in this format: client results are compared from the next post._" in text
     assert new_state["format"] == digest.FORMAT
 
 
@@ -672,10 +672,10 @@ def test_missing_new_fields_give_a_shorter_digest(tmp_path):
     kind, text, _ = run_digest(api, prev)
     assert kind == "normal"
     assert "_Hive runs missing from the site API: Nethermind, Geth, Reth, ethrex, Besu_" in text
-    assert "0 failed" not in text and "Failed tests" not in text and "Reproduce" not in text
+    assert "0 failed" not in text and "Failed tests" not in text and "reproduce" not in text
     assert "• Stage Considered → Scheduled: EIP-8483\n" in text
     assert f"• EIP-8141 spec: <{EIPS}/commit/ab15ef2300|commit ab15ef23>" in text
-    assert "notes.ethereum.org" not in text and "hive images under test: hegota-devnet-1" in text
+    assert "notes.ethereum.org" not in text and "*Devnet*: images under test: hegota-devnet-1\n" in text
     assert len(text) < len(run_digest(live(tmp_path / "full"), prev)[1])
 
 
@@ -683,7 +683,7 @@ def test_devnet_line_names_a_client_with_another_image(tmp_path):
     def other_tag(docs):
         docs["client/reth.json"] = client_doc("reth", docs["client/reth.json"]["runs"], tag="hegota-devnet-0")
     text = run_digest(live(tmp_path, other_tag), None, digest.NO_STATE)[1]
-    assert "*Devnet*: hive images under test: hegota-devnet-1\n• Reth image: hegota-devnet-0\n" in text
+    assert " · images under test: hegota-devnet-1 · <https://github.com/ethereum/execution-specs/issues/4191|test release tracker>\n• Reth image: hegota-devnet-0\n" in text
     assert "live" not in text.lower().replace("deliver", "")
 
 
@@ -705,7 +705,7 @@ def test_saved_state_from_the_old_format_resets_the_comparison(tmp_path, capsys,
     prev.write_text(json.dumps(old))
     cli.main(["digest", "--api", write_api(tmp_path), "--prev", str(prev), "--state-out", str(out)])
     text = capsys.readouterr().out
-    assert "_Comparison reset: the saved state is from an older digest format; client results not compared._" in text
+    assert digest.FIRST_POST in text and "Comparison reset" not in text
     assert "• Stage " not in text and "*Last 28 days*:" in text
     assert json.loads(out.read_text())["format"] == digest.FORMAT
 
@@ -713,7 +713,7 @@ def test_saved_state_from_the_old_format_resets_the_comparison(tmp_path, capsys,
 def test_cli_without_prev_says_there_is_no_state(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(digest, "clock", lambda: NOW_LIVE)
     cli.main(["digest", "--api", write_api(tmp_path)])
-    assert capsys.readouterr().out == open(os.path.join(FIXTURES, "digest-first.golden.txt")).read()
+    golden("digest-first.blocks.golden.txt", capsys.readouterr().out)
 
 
 def test_lines_are_short_for_a_phone(tmp_path):
@@ -723,11 +723,15 @@ def test_lines_are_short_for_a_phone(tmp_path):
     assert max(len(line) for line in visible) <= 90
 
 
-def test_reproduce_line_links_only_pages_that_have_a_command(tmp_path):
+def test_reproduce_link_ends_the_result_line_of_a_failing_client_with_a_command(tmp_path):
     lines = run_digest(live(tmp_path, with_commands), None, digest.NO_STATE)[1].splitlines()
     page = "https://nethermindeth.github.io/eipproof/client-{}.html#reproduce"
-    assert f"*Reproduce*: hive command on the page of <{page.format('go-ethereum')}|Geth>, <{page.format('besu')}|Besu>" in lines
-    assert not any("Reproduce" in line for line in run_digest(live(tmp_path / "plain"), None, digest.NO_STATE)[1].splitlines())
+    geth = next(line for line in lines if line.startswith("*<https://nethermindeth.github.io/eipproof/client-go-ethereum.html|Geth>*: "))
+    reth = next(line for line in lines if line.startswith("*<https://nethermindeth.github.io/eipproof/client-reth.html|Reth>*: "))
+    assert geth.endswith(f" · 0 wirex · <{page.format('go-ethereum')}|reproduce>")
+    assert "#reproduce" not in reth
+    assert not any(line.startswith("*Reproduce*") for line in lines)
+    assert not any("reproduce" in line for line in run_digest(live(tmp_path / "plain"), None, digest.NO_STATE)[1].splitlines())
 
 
 LONG = "test_" + "very_long_parametrized_name_of_a_frame_transaction_case_" * 2
@@ -764,18 +768,48 @@ def test_worst_case_keeps_both_limits_protected_lines_and_links(tmp_path):
     text = run_digest(api, prev)[1]
     lines = text.splitlines()
     assert len(text) <= digest.MAX_RAW and len(digest.visible(text)) <= digest.MAX_VISIBLE
-    full = [line for line, _ in digest.body(api, prev, None, 0)]
-    protected = [line for line, what in digest.body(api, prev, None, len(digest.DROPS)) if what is None and not line.startswith("_Left out")]
+    full = [line for line, _, _ in digest.body(api, prev, None, 0)]
+    protected = protected_lines(api, prev, None, len(digest.DROPS))
     assert sum(line.count(", EIP-") + 1 for line in protected if line.startswith("• Stage ") and "→" in line) == 10
     assert sum(line.startswith("*<") and "*: " in line for line in protected) == 5
     assert all(line in lines for line in protected)
-    assert "*Devnet*: hive images under test: hegota-devnet-1" in lines
+    assert "*Devnet*: images under test: hegota-devnet-1" in lines
     assert any(line.startswith("_Left out to fit Slack: ") and "failure groups" in line for line in lines)
     assert "*Scheduled*: EIP-8141, EIP-8483, EIP-9100, EIP-9101, EIP-9102, EIP-9103, EIP-9104, EIP-9105, EIP-9106 · <https://nethermindeth.github.io/eipproof/|1 Considered>" in protected
     assert len(digest.LINK.findall(text)) == text.count("<") == text.count(">") == text.count("|")
-    assert all(line in full or line.startswith(("_Left out", "*Tests behind spec*:", "_engine failures:_", "• <", "• Stage ")) for line in lines[:-1])
+    assert all(line in full or line.startswith(("_Left out", "*Tests behind spec*:", "_engine failures:_", "• <", "• Stage ", "*Devnet*: ", "*<")) for line in lines[:-1])
     assert all(len(line) > 40 for line in lines[:-1] if line.startswith("• Stage "))
     assert lines[-1].startswith("<https://nethermindeth.github.io/eipproof/|eipproof> · ")
+    found = assert_block_limits(api, prev, None)
+    assert "*Devnet*: <https://notes.ethereum.org/@ethpandaops/hegota-devnet-1|hegota-devnet-1 spec> · images under test: hegota-devnet-1 · <https://github.com/ethereum/execution-specs/issues/4191|test release tracker>" in found
+    assert sum("|reproduce>" in line for line in found) == 2
+
+
+def protected_lines(api, prev, reason, level):
+    return [line for line, what, _ in digest.body(api, prev, reason, level) if what is None and not line.startswith("_Left out")]
+
+
+def assert_block_limits(api, prev, reason):
+    payload = digest.post(api, prev, NOW_LIVE, reason)["payload"]
+    found = payload["blocks"]
+    preview = digest.preview(found)
+    assert len(found) <= digest.MAX_BLOCKS and found[0]["type"] == "header" and len(found[0]["text"]["text"]) <= digest.MAX_HEADER
+    sections = [b for b in found if b["type"] == "section"]
+    assert sections and all(b["expand"] is True and b["text"]["type"] == "mrkdwn" and 0 < len(b["text"]["text"]) <= digest.MAX_SECTION for b in sections)
+    contexts = [b for b in found if b["type"] == "context"]
+    assert all(len(b["elements"]) <= digest.MAX_CONTEXT_ELEMENTS and all(len(e["text"]) <= digest.MAX_SECTION for e in b["elements"]) for b in contexts)
+    assert len(digest.visible(preview)) <= digest.MAX_VISIBLE
+    block_level = len(digest.DROPS) - digest.LINK_DROPS
+    whole = set(protected_lines(api, prev, reason, 0)) | {line for line, _, _ in digest.body(api, prev, reason, block_level)}
+    for text in digest.block_texts(found)[1:]:
+        assert len(digest.LINK.findall(text)) == text.count("<") == text.count(">") == text.count("|")
+        assert all(line in whole or line.startswith(("_Left out", "<https://nethermindeth.github.io/eipproof/|eipproof> · ", "_engine failures:_", "• <")) for line in text.splitlines())
+    lines = preview.splitlines()
+    protected = [line for line, what, topic in digest.body(api, prev, reason, block_level) if what is None and topic != "title" and not line.startswith("_Left out")]
+    assert protected and all(line in lines for line in protected)
+    assert "http" not in payload["text"] and "<" not in payload["text"]
+    assert payload["unfurl_links"] is False and payload["unfurl_media"] is False
+    return lines
 
 
 def recent_worst_case(docs):
@@ -793,8 +827,8 @@ def test_worst_case_reset_keeps_releases_and_stage_moves_within_both_limits(tmp_
     api = live(tmp_path, recent_worst_case)
     text = run_digest(api, None, digest.NO_STATE)[1]
     lines = text.splitlines()
-    protected = [line for line, what in digest.body(api, None, digest.NO_STATE, len(digest.DROPS)) if what is None and not line.startswith("_Left out")]
-    full = digest.body(api, None, digest.NO_STATE, 0)
+    protected = protected_lines(api, None, digest.NO_STATE, len(digest.DROPS))
+    full = [(line, what) for line, what, _ in digest.body(api, None, digest.NO_STATE, 0)]
     stage_lines = [line for line in protected if " by EIP-8081, 2026-12-" in line]
     assert sum(line.count("EIP-") - 1 for line in stage_lines) == 10
     assert sum("|EIP-8081 commit>: " in line for line, _ in full) == 10
@@ -806,6 +840,10 @@ def test_worst_case_reset_keeps_releases_and_stage_moves_within_both_limits(tmp_
     assert any(line.startswith("_Left out to fit Slack: ") and "spec commits" in line for line in lines)
     assert len(digest.LINK.findall(text)) == text.count("<") == text.count(">") == text.count("|")
     assert sum(1 for line, what in full if what == "spec commits") == digest.MAX_SPEC_COMMITS + 1
+    found = assert_block_limits(api, None, digest.NO_STATE)
+    assert sum("|EIP-8081 commit>: " in line for line in found) == 10
+    assert sum(line.count("|v") for line in found if line.startswith("• Test releases ")) == 3
+    assert found[-2:] == [digest.FIRST_POST, found[-1]] or digest.FIRST_POST in found
 
 
 def window_row(eip, stamp, stage="Scheduled"):
@@ -841,7 +879,7 @@ def test_reset_without_dated_facts_says_so(tmp_path):
     lines = run_digest(live(tmp_path, none), None, digest.NO_STATE)[1].splitlines()
     at = lines.index("*Last 28 days*:")
     assert lines[at + 1] == "• no dated changes"
-    assert lines[at - 1] == "_Comparison reset: no saved state from an earlier post; client results not compared._"
+    assert lines[at - 1] == digest.FIRST_POST
 
 
 def test_reset_without_release_dates_in_the_api_says_they_are_missing(tmp_path):
@@ -878,3 +916,160 @@ def test_scope_line_is_in_a_normal_post_but_not_the_quiet_form(tmp_path):
     quiet = run_digest(api, last_week(api))[1]
     assert busy[busy.index("*Scheduled*: EIP-8141, EIP-8483 · <https://nethermindeth.github.io/eipproof/|1 Considered>") + 1].startswith("*Devnet*: ")
     assert "*Scheduled*" not in quiet and "Last 28 days" not in quiet
+
+
+def post_of(api, prev, reason=None):
+    found = digest.post(api, prev, NOW_LIVE, reason)
+    payload = found["payload"]
+    assert set(payload) == {"text", "blocks", "unfurl_links", "unfurl_media"}
+    assert payload["unfurl_links"] is False and payload["unfurl_media"] is False
+    assert found["fallback"] == {"text": digest.digest(api, prev, NOW_LIVE, reason)[1], "unfurl_links": False, "unfurl_media": False}
+    assert len(found["fallback"]["text"]) <= digest.MAX_RAW and len(digest.visible(found["preview"])) <= digest.MAX_VISIBLE
+    assert "://" not in payload["text"] and "<" not in payload["text"]
+    return found
+
+
+def block_types(found):
+    return [b["type"] for b in found["payload"]["blocks"]]
+
+
+def test_first_post_block_payload_matches_golden(tmp_path):
+    found = post_of(live(tmp_path), None, digest.NO_STATE)
+    golden("digest-first.payload.golden.json", json.dumps(found["payload"], indent=1, ensure_ascii=False) + "\n")
+    golden("digest-first.blocks.golden.txt", found["preview"])
+    header = found["payload"]["blocks"][0]
+    assert header == {"type": "header", "text": {"type": "plain_text", "text": "Hegotá weekly · 2026-12-28", "emoji": True}}
+    assert block_types(found) == ["header"] + ["section"] * 7 + ["context"]
+    sections = [b["text"]["text"] for b in found["payload"]["blocks"] if b["type"] == "section"]
+    assert sections[0].startswith("Tests <") and "*Last 28 days*:" in sections[0]
+    assert sections[1].startswith("*Failed tests*, newest hive run of each simulator, on v1.0.0:\n*<https://nethermindeth.github.io/eipproof/client-go-ethereum.html|Geth>*")
+    assert sections[2].startswith("*<https://nethermindeth.github.io/eipproof/client-reth.html|Reth>*") and sections[4].startswith("*0 failed* in ")
+    assert sections[5].startswith("*Tests behind spec*") and sections[6].startswith("*Scheduled*: ") and "\n*Devnet*: " in sections[6]
+    context = found["payload"]["blocks"][-1]["elements"]
+    assert len(context) == 1 and context[0]["text"].startswith(digest.FIRST_POST + "\n")
+    assert context[0]["text"].endswith("|3 open spec PRs>")
+
+
+def test_block_form_drops_no_links_and_keeps_more_detail_than_the_text_form(tmp_path):
+    api = live(tmp_path, worst_case)
+    prev = worst_prev(api)
+    found = post_of(api, prev)
+    assert "Stage commits: <" not in found["preview"] and "|EIP-9100>" in found["preview"]
+    assert "|reproduce>" in found["preview"] and "|reproduce>" not in found["fallback"]["text"]
+    assert "notes.ethereum.org" in found["preview"] and "notes.ethereum.org" not in found["fallback"]["text"]
+    assert not any(link in found["preview"].split("_Left out to fit Slack: ")[1] for link in digest.DROPS[-digest.LINK_DROPS:])
+
+
+def test_busy_week_block_form_matches_golden(tmp_path):
+    api = live(tmp_path)
+    found = post_of(api, busy_prev(api))
+    golden("digest-busy.blocks.golden.txt", found["preview"])
+    assert found["payload"]["text"] == "Hegotá weekly · 2026-12-28 · tests-hegota-devnet@v1.0.0 · failing: Geth 2 engine, Reth 7 engine, Besu 53 engine"
+
+
+def test_notification_names_failing_clients_with_their_first_failing_simulator(tmp_path):
+    def wirex_only(docs):
+        docs["client/nethermind.json"]["runs"][3]["fails"] = 5
+    found = post_of(live(tmp_path, wirex_only), None, digest.NO_STATE)
+    assert found["payload"]["text"].endswith("failing: Nethermind 5 wirex, Geth 2 engine, Reth 7 engine, Besu 53 engine")
+
+
+def test_notification_says_all_clients_clean(tmp_path):
+    def all_clean(docs):
+        for client in config.CLIENTS:
+            docs[f"client/{client}.json"] = client_doc(client, clean_runs())
+    found = post_of(live(tmp_path, all_clean), None, digest.NO_STATE)
+    assert found["payload"]["text"] == "Hegotá weekly · 2026-12-28 · tests-hegota-devnet@v1.0.0 · all clients clean"
+
+
+def test_notification_does_not_call_missing_runs_clean(tmp_path):
+    def missing(docs):
+        for client in config.CLIENTS:
+            docs[f"client/{client}.json"] = client_doc(client, clean_runs())
+        docs["client/reth.json"]["runs"][2]["complete"] = False
+    found = post_of(live(tmp_path, missing), None, digest.NO_STATE)
+    assert found["payload"]["text"].endswith(" · no failures in complete runs, some runs missing")
+
+
+def test_quiet_week_block_form_and_notification(tmp_path):
+    api = live(tmp_path)
+    found = post_of(api, last_week(api))
+    golden("digest-quiet.blocks.golden.txt", found["preview"])
+    assert block_types(found) == ["header", "section", "section"]
+    assert found["payload"]["text"] == ("Hegotá weekly · 2026-12-28 · tests-hegota-devnet@v1.0.0 · no changes since 2026-12-21 · "
+                                        "failing: Geth 2 engine, Reth 7 engine, Besu 53 engine")
+
+
+def test_partial_block_form_shows_the_warning_in_blocks_and_notification(tmp_path):
+    def problems(docs):
+        docs["status.json"]["source_problems"] = PROBLEMS
+    api = live(tmp_path, problems)
+    found = post_of(api, busy_prev(live(tmp_path / "prev")))
+    golden("digest-partial.blocks.golden.txt", found["preview"])
+    assert found["kind"] == "partial"
+    warning = found["payload"]["blocks"][1]["text"]["text"]
+    assert warning.startswith(":warning: test results left out, a source failed:\n• <https://hive.ethpandaops.io/|hive>: ")
+    assert found["payload"]["text"] == "Hegotá weekly · 2026-12-28 · tests-hegota-devnet@v1.0.0 · :warning: test results left out, a source failed: hive, EELS"
+    no_test_results(found["preview"])
+
+
+def test_spec_prs_only_partial_block_form_warns_in_footer_and_notification(tmp_path):
+    def problems(docs):
+        docs["status.json"]["source_problems"] = [SPEC_PRS]
+    found = post_of(live(tmp_path, problems), None, digest.NO_STATE)
+    assert found["kind"] == "partial"
+    assert found["payload"]["blocks"][-1]["elements"][-1]["text"].endswith(f"<{SPEC_PRS_URL}|open spec PR list could not be read>")
+    assert found["payload"]["text"].endswith(" · :warning: open spec PR list could not be read")
+    assert "*Failed tests*" in found["preview"]
+
+
+def test_unavailable_block_form_shows_the_warning_in_blocks_and_notification(tmp_path):
+    def fallback(docs):
+        docs["status.json"]["source"] = "snapshot"
+    found = post_of(live(tmp_path, fallback), None)
+    golden("digest-unavailable.blocks.golden.txt", found["preview"])
+    assert (found["kind"], found["state"]) == ("unavailable", None)
+    assert block_types(found) == ["header", "section", "context"]
+    assert found["payload"]["blocks"][0]["text"]["text"] == "Hegotá weekly · no current data"
+    assert found["payload"]["blocks"][1]["text"]["text"].startswith(":warning: site shows the 2026-12-28 23:04 UTC snapshot")
+    assert found["payload"]["text"] == "Hegotá weekly · no current data · :warning: site shows the 2026-12-28 23:04 UTC snapshot, live data failed; data is 9 hours old"
+
+
+def test_unavailable_notification_leaves_urls_out(tmp_path):
+    api = live(tmp_path)
+    api["errors"] = ["eips.json could not be read (URLError: <urlopen error https://example.org/api/eips.json>)"]
+    text = digest.post(api, None, NOW_LIVE)["payload"]["text"]
+    assert "://" not in text and "(URL left out)" in text
+
+
+def test_a_long_section_is_split_at_a_line_boundary():
+    lines = [f"• line {n} " + "x" * 290 for n in range(25)]
+    found = digest.blocks("h", [(line, None, "changes") for line in lines])
+    texts = [b["text"]["text"] for b in found[1:]]
+    assert len(texts) == 3 and all(len(t) <= digest.MAX_SECTION for t in texts)
+    assert [line for t in texts for line in t.split("\n")] == lines
+
+
+def test_blocks_stay_at_most_fifty_and_keep_every_line():
+    lines = [(f"line {n}", None, f"topic {n}") for n in range(80)] + [("note", None, "notes")]
+    found = digest.blocks("h", lines)
+    assert len(found) <= digest.MAX_BLOCKS
+    assert digest.block_texts(found)[1:] == ["\n".join(f"line {n}" for n in range(80)), "note"]
+
+
+def test_header_is_cut_to_the_slack_limit(tmp_path):
+    def long_name(docs):
+        docs["eips.json"]["meta"]["name"] = "H" * 200
+    api = live(tmp_path, long_name)
+    header = digest.post(api, None, NOW_LIVE, digest.NO_STATE)["payload"]["blocks"][0]["text"]["text"]
+    assert len(header) == digest.MAX_HEADER and header.endswith("… weekly · 2026-12-28")
+
+
+def test_cli_writes_the_block_payload_and_the_text_fallback(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(digest, "clock", lambda: NOW_LIVE)
+    payload, fallback = tmp_path / "payload.json", tmp_path / "fallback.json"
+    cli.main(["digest", "--api", write_api(tmp_path), "--payload-out", str(payload), "--fallback-out", str(fallback)])
+    out = capsys.readouterr().out
+    assert json.loads(payload.read_text()) == json.loads(open(os.path.join(FIXTURES, "digest-first.payload.golden.json")).read())
+    assert out == digest.preview(json.loads(payload.read_text())["blocks"])
+    assert json.loads(fallback.read_text())["text"] == open(os.path.join(FIXTURES, "digest-first.golden.txt")).read()

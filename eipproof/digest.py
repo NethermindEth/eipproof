@@ -16,7 +16,7 @@ MAX_RAW = 3900
 MAX_GROUPS = 3
 MAX_SPEC_COMMITS = 6
 FEW_SPEC_COMMITS = 3
-DROPS = ("failure groups after the first", f"spec commits after {FEW_SPEC_COMMITS}", "per-EIP tests behind spec", "stage commit links", "release links")
+DROPS = ("failure groups after the first", f"spec commits after {FEW_SPEC_COMMITS}", "per-EIP tests behind spec", "stage commit links", "release links", "reproduce links", "devnet links")
 WHOLE = {"failure groups": DROPS[0], "spec commits": DROPS[1], "tests behind spec": DROPS[2]}
 LINK = re.compile(r"<[^|>]+\|([^>]+)>")
 MAX_AGE = timedelta(hours=24)
@@ -28,6 +28,13 @@ SPEC_PRS_SOURCE = "spec-prs"
 STATE_KEYS = {"format": int, "snapshot": str, "newest_release": str, "stages": dict, "results": dict, "behind": dict, "pending": list}
 DEVNET_TAG = re.compile(r"^(.+?-devnet-\d+)")
 NO_STATE = "no saved state from an earlier post"
+OLD_FORMAT = "the saved state is from an older digest format"
+FIRST_POST = "_First post in this format: client results are compared from the next post._"
+MAX_SECTION = 3000
+MAX_HEADER = 150
+MAX_BLOCKS = 50
+MAX_CONTEXT_ELEMENTS = 10
+LINK_DROPS = 4
 WINDOW_DAYS = 28
 SCOPE_STAGE = "Scheduled"
 COUNTED_STAGE = "Considered"
@@ -284,8 +291,10 @@ def run_part(sim, run, newest):
     return link(run_link(run), f'{run["fails"]} {name}')
 
 
-def client_line(api, client, newest):
+def client_line(api, client, newest, reproduce=True):
     parts = [run_part(sim, run, newest) for sim, run in client_runs(api, client)]
+    if reproduce and client_failing(api, client, newest) and has_command(api, client):
+        parts.append(link(client_page(client) + "#reproduce", "reproduce"))
     return f'*{link(client_page(client), label(client))}*: {" · ".join(parts)}'
 
 
@@ -316,22 +325,33 @@ def clients_without_runs(api):
     return [c for c in config.CLIENTS if not has_runs(api, c)]
 
 
-def client_lines(api, group_limit=MAX_GROUPS):
+def client_lines(api, group_limit=MAX_GROUPS, reproduce=True):
     newest = api["eips"]["newest_release"]
     with_runs = [c for c in config.CLIENTS if has_runs(api, c)]
-    lines = kept([f"*Failed tests*, newest hive run of each simulator, on {escape(release_short(newest))}:"] if with_runs else [])
+    head = kept([f"*Failed tests*, newest hive run of each simulator, on {escape(release_short(newest))}:"] if with_runs else [])
     failing_first = sorted((c for c in with_runs if not client_clean(api, c, newest)),
                            key=lambda c: not client_failing(api, c, newest))
-    for c in failing_first:
-        lines += kept([client_line(api, c, newest)]) + loose(group_line(c, primary_run(api, c, newest), group_limit), "failure groups")
+    sections = [(f"client {c}", kept([client_line(api, c, newest, reproduce)]) + loose(group_line(c, primary_run(api, c, newest), group_limit), "failure groups"))
+                for c in failing_first]
+    sections.append(("clean", clean_lines(api, newest)))
+    sections[0] = (sections[0][0], head + sections[0][1])
+    return [line for name, pairs in sections for line in on(name, pairs)]
+
+
+def clean_lines(api, newest):
+    lines = []
     clean_clients = [c for c in config.CLIENTS if client_clean(api, c, newest)]
     if clean_clients:
         sims = sorted({sim_name(s) for c in clean_clients for s in simulators_of(api, c)})
-        lines += kept([f"*0 failed* in {', '.join(sims)}: {', '.join(label(c) for c in clean_clients)}"])
+        lines.append(f"*0 failed* in {', '.join(sims)}: {', '.join(label(c) for c in clean_clients)}")
     missing = clients_without_runs(api)
     if missing:
-        lines += kept([f"_Hive runs missing from the site API: {', '.join(label(c) for c in missing)}_"])
-    return lines
+        lines.append(f"_Hive runs missing from the site API: {', '.join(label(c) for c in missing)}_")
+    return kept(lines)
+
+
+def on(topic, pairs):
+    return [(line, what, topic) for line, what in pairs]
 
 
 def failing_clients(api):
@@ -341,14 +361,6 @@ def failing_clients(api):
 
 def has_command(api, client):
     return any(run and run.get("reproduce") for _, run in client_runs(api, client))
-
-
-def reproduce_line(api):
-    clients = [c for c in failing_clients(api) if has_command(api, c)]
-    if not clients:
-        return []
-    pages = ", ".join(link(client_page(c) + "#reproduce", label(c)) for c in clients)
-    return [f"*Reproduce*: hive command on the page of {pages}"]
 
 
 def behind_rows(api):
@@ -407,18 +419,18 @@ def devnet_links(api):
     return parts
 
 
-def devnet_lines(api):
+def devnet_lines(api, with_links=True):
     devnets = client_devnets(api)
-    lines = []
+    links = devnet_links(api) if with_links else []
+    parts = links[:1]
+    others = []
     if devnets:
         common = max(sorted(set(devnets.values())), key=lambda d: list(devnets.values()).count(d))
-        lines.append(f"*Devnet*: hive images under test: {escape(common)}")
-        lines += [f"• {label(c)} image: {escape(d)}" for c, d in devnets.items() if d != common]
-        lines += [f"• {label(c)}: no image tag" for c in config.CLIENTS if c not in devnets]
-    links = devnet_links(api)
-    if links:
-        return kept(lines) + loose([("" if lines else "*Devnet*: ") + " · ".join(links)], "devnet links")
-    return kept(lines)
+        parts.append(f"images under test: {escape(common)}")
+        others = [f"• {label(c)} image: {escape(d)}" for c, d in devnets.items() if d != common]
+        others += [f"• {label(c)}: no image tag" for c in config.CLIENTS if c not in devnets]
+    parts += links[1:]
+    return kept([f'*Devnet*: {" · ".join(parts)}'] + others if parts else [])
 
 
 def footer(api, spec_prs_failure):
@@ -430,10 +442,7 @@ def footer(api, spec_prs_failure):
 
 
 def title(api):
-    eips = api["eips"]
-    meta = eips.get("meta") if isinstance(eips.get("meta"), dict) else {}
-    name = meta.get("name") or config.META_NAME
-    return f'*{escape(str(name))} weekly* · {utc(eips["snapshot"])}'
+    return f'*{escape(str(meta_name(api)))} weekly* · {utc(api["eips"]["snapshot"])}'
 
 
 def title_lines(api):
@@ -571,6 +580,8 @@ def since(prev):
 
 
 def reset_line(reason):
+    if reason in (NO_STATE, OLD_FORMAT):
+        return FIRST_POST
     return f"_Comparison reset: {escape(reason)}; client results not compared._"
 
 
@@ -689,16 +700,12 @@ def failing_line(api):
     return f"Failing clients: {text}"
 
 
-def quiet_text(api, prev):
-    return lines_text([title(api), f'No changes since {day(prev["snapshot"])}.', failing_line(api)])
-
-
 def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True, release_links=True):
     reason = reason or (NO_STATE if prev is None else reset_reason(prev, state(api)))
     if reason:
-        return kept([reset_line(reason)]) + recent_lines(api, spec_limit, per_commit, release_links), False
+        return kept([reset_line(reason)]), recent_lines(api, spec_limit, per_commit, release_links), False
     lines = change_lines(api, prev, state(api), spec_limit=spec_limit, per_commit=per_commit)
-    return kept([since(prev) + ":"]) + lines, not lines
+    return [], kept([since(prev) + ":"]) + lines, not lines
 
 
 def dropped_line(drops):
@@ -708,31 +715,49 @@ def dropped_line(drops):
 
 
 def detail(api, prev, reason, level):
-    changed = what_changed(api, prev, reason, FEW_SPEC_COMMITS if level >= 2 else MAX_SPEC_COMMITS, level < 4, level < 5)[0]
+    note, changed, _ = what_changed(api, prev, reason, FEW_SPEC_COMMITS if level >= 2 else MAX_SPEC_COMMITS, level < 4, level < 5)
     behind = behind_summary(api) if level >= 3 else behind_lines(api)
-    return (kept(title_lines(api)) + changed + client_lines(api, 1 if level else MAX_GROUPS) + loose(reproduce_line(api), "reproduce line")
-            + loose(behind, "tests behind spec") + kept([scope_line(api)]) + devnet_lines(api))
+    title_line, release = title_lines(api)
+    return (on("title", kept([title_line])) + on("changes", kept([release])) + on("notes", note) + on("changes", changed)
+            + client_lines(api, 1 if level else MAX_GROUPS, level < 6) + on("behind", loose(behind, "tests behind spec"))
+            + on("scope", kept([scope_line(api)]) + devnet_lines(api, level < 7)))
 
 
 def applied_drops(api, prev, reason, level):
-    texts = [[line for line, _ in detail(api, prev, reason, n)] for n in range(level + 1)]
+    texts = [[line for line, _, _ in detail(api, prev, reason, n)] for n in range(level + 1)]
     return tuple(DROPS[n] for n in range(level) if texts[n + 1] != texts[n])
 
 
 def body(api, prev, reason, level):
     drops = applied_drops(api, prev, reason, level)
-    return detail(api, prev, reason, level) + kept([dropped_line(drops)] if drops else [])
+    return detail(api, prev, reason, level) + cut_note(drops)
+
+
+def compose(api, prev, spec_prs_failure, reason, fit, levels):
+    if what_changed(api, prev, reason)[2]:
+        return quiet_lines(api, prev)
+    last = on("notes", kept([footer(api, spec_prs_failure)]))
+    for level in range(levels + 1):
+        lines = body(api, prev, reason, level) + last
+        if fit(lines):
+            return lines
+    return trimmed(detail(api, prev, reason, levels), last, fit, applied_drops(api, prev, reason, levels))
 
 
 def render(api, prev=None, spec_prs_failure=None, reason=None):
-    if what_changed(api, prev, reason)[1]:
-        return quiet_text(api, prev)
-    last = footer(api, spec_prs_failure)
-    for level in range(len(DROPS) + 1):
-        lines = body(api, prev, reason, level)
-        if fits(assembled(lines, last)):
-            return assembled(lines, last)
-    return trimmed(detail(api, prev, reason, len(DROPS)), last, applied_drops(api, prev, reason, len(DROPS)))
+    return lines_text(texts_of(compose(api, prev, spec_prs_failure, reason, text_fits, len(DROPS))))
+
+
+def render_blocks(api, prev=None, spec_prs_failure=None, reason=None):
+    return compose(api, prev, spec_prs_failure, reason, blocks_fit(api), len(DROPS) - LINK_DROPS)
+
+
+def quiet_lines(api, prev):
+    return on("title", kept([title(api)])) + on("changes", kept([f'No changes since {day(prev["snapshot"])}.'])) + on("clients", kept([failing_line(api)]))
+
+
+def texts_of(lines):
+    return [line for line, _, _ in lines]
 
 
 def lines_text(lines):
@@ -747,47 +772,117 @@ def fits(text):
     return len(text) <= MAX_RAW and len(visible(text)) <= MAX_VISIBLE
 
 
-def assembled(lines, last):
-    return lines_text([line for line, _ in lines] + [last])
+def text_fits(lines):
+    return fits(lines_text(texts_of(lines)))
 
 
-def trimmed(lines, last, drops=()):
+def blocks_fit(api):
+    return lambda lines: len(visible(preview(blocks(header_text(api), lines)))) <= MAX_VISIBLE
+
+
+def trimmed(lines, last, fit, drops=()):
     cut = list(drops)
-    while not fits(assembled(lines + cut_note(cut), last)) and any(what for _, what in lines):
+    while not fit(lines + cut_note(cut) + last) and any(what for _, what, _ in lines):
         lines, what = without_last_loose(lines)
         cut = cut if what in cut else cut + [what]
-    return assembled(lines + cut_note(cut), last)
+    return lines + cut_note(cut) + last
 
 
 def cut_note(cut):
-    return kept([dropped_line(tuple(cut))]) if cut else []
+    return on("notes", kept([dropped_line(tuple(cut))])) if cut else []
 
 
 def without_last_loose(lines):
-    at = max(i for i, (_, what) in enumerate(lines) if what)
+    at = max(i for i, (_, what, _) in enumerate(lines) if what)
     return lines[:at] + lines[at + 1:], lines[at][1]
 
 
-def unavailable_text(api, now):
+def header_text(api, suffix=None):
+    name = str(meta_name(api))
+    tail = f" weekly · {suffix or day(api['eips']['snapshot'])}"
+    return (name[:MAX_HEADER - len(tail) - 1] + "…" if len(name) + len(tail) > MAX_HEADER else name) + tail
+
+
+def meta_name(api):
     eips = api["eips"] if isinstance(api.get("eips"), dict) else {}
     meta = eips.get("meta") if isinstance(eips.get("meta"), dict) else {}
-    name = meta.get("name") or config.META_NAME
-    return lines_text([f"*{escape(str(name))} weekly* · no current data",
-                       f":warning: {escape(unavailable_reason(api, now))}",
-                       f'{link(config.SITE_ROOT + "/", "site")} · {link(PAGES_RUNS, "pages workflow runs")}'])
+    return meta.get("name") or config.META_NAME
 
 
-def partial_text(api, prev, reason=None):
+def chunks(lines, limit=MAX_SECTION):
+    out, current = [], []
+    for line in lines:
+        if current and len("\n".join(current + [line])) > limit:
+            out.append(current)
+            current = []
+        current.append(line)
+    return out + ([current] if current else [])
+
+
+def topic_groups(lines):
+    groups = {}
+    for line, _, topic in lines:
+        if topic not in ("title", "notes"):
+            groups.setdefault(topic, []).append(line)
+    return list(groups.values())
+
+
+def section(lines):
+    return {"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(lines)}, "expand": True}
+
+
+def context(lines):
+    elements = [{"type": "mrkdwn", "text": "\n".join(part)} for part in chunks(lines)]
+    return [{"type": "context", "elements": elements[i:i + MAX_CONTEXT_ELEMENTS]} for i in range(0, len(elements), MAX_CONTEXT_ELEMENTS)]
+
+
+def blocks(header, lines):
+    notes = [line for line, _, topic in lines if topic == "notes"]
+    sections = [part for group in topic_groups(lines) for part in chunks(group)]
+    tail = context(notes)
+    if 1 + len(sections) + len(tail) > MAX_BLOCKS:
+        sections = chunks([line for group in topic_groups(lines) for line in group])
+    return [{"type": "header", "text": {"type": "plain_text", "text": header, "emoji": True}}] + [section(part) for part in sections] + tail
+
+
+def block_texts(found):
+    texts = []
+    for block in found:
+        if block["type"] == "context":
+            texts += [element["text"] for element in block["elements"]]
+        else:
+            texts.append(block["text"]["text"])
+    return texts
+
+
+def preview(found):
+    return lines_text(block_texts(found))
+
+
+def slack_payload(text, found=None):
+    payload = {"text": text}
+    if found is not None:
+        payload["blocks"] = found
+    return {**payload, "unfurl_links": False, "unfurl_media": False}
+
+
+def unavailable_lines(api, now):
+    return (on("title", kept([f"*{escape(str(meta_name(api)))} weekly* · no current data"]))
+            + on("warning", kept([f":warning: {escape(unavailable_reason(api, now))}"]))
+            + on("notes", kept([f'{link(config.SITE_ROOT + "/", "site")} · {link(PAGES_RUNS, "pages workflow runs")}'])))
+
+
+def partial_lines(api, prev, reason=None):
     now = state(api)
-    spec_prs_failure = spec_prs_problem(api)
-    lines = [title(api), ":warning: test results left out, a source failed:"]
-    lines += [f'• {link(p["url"], p["source"])}: {escape(p["problem"])}' for p in source_problems(api)]
+    warning = [":warning: test results left out, a source failed:"]
+    warning += [f'• {link(p["url"], p["source"])}: {escape(p["problem"])}' for p in source_problems(api)]
     reason = reason or (NO_STATE if prev is None else reset_reason(prev, now))
     if reason:
-        lines.append(reset_line(reason))
+        changed, note = [], [reset_line(reason)]
     else:
-        lines += [since(prev) + ":"] + ([line for line, _ in change_lines(api, prev, now, with_tests=False)] or ["• no stage changes"])
-    return trimmed(kept(lines), footer(api, spec_prs_failure))
+        changed, note = [since(prev) + ":"] + ([line for line, _ in change_lines(api, prev, now, with_tests=False)] or ["• no stage changes"]), []
+    return (on("title", kept([title(api)])) + on("warning", kept(warning)) + on("notes", kept(note)) + on("changes", kept(changed))
+            + on("notes", kept([footer(api, spec_prs_problem(api))])))
 
 
 def partial_state(api, prev):
@@ -813,7 +908,7 @@ def saved_state(path):
     except ValueError:
         return None, "the saved state could not be read"
     if not isinstance(prev, dict) or not all(isinstance(prev.get(k), kind) for k, kind in STATE_KEYS.items()) or prev["format"] != FORMAT:
-        return None, "the saved state is from an older digest format"
+        return None, OLD_FORMAT
     if prev.get("source") != "live":
         return None, "the saved state was not taken from live data"
     try:
@@ -827,29 +922,91 @@ def read_state(path):
     return saved_state(path)[0]
 
 
-def digest(api, prev, now, reason=None):
+def message(api, prev, now, reason=None):
     kind = mode(api, now)
-    if kind == "normal":
-        return kind, render(api, prev, reason=reason), state(api)
-    if kind == "partial" and only_spec_prs_failed(api):
-        return kind, render(api, prev, spec_prs_problem(api), reason), spec_prs_only_state(api, prev)
-    if kind == "partial":
-        return kind, partial_text(api, prev, reason), partial_state(api, prev)
-    return kind, unavailable_text(api, now), None
+    if kind == "unavailable":
+        lines = unavailable_lines(api, now)
+        return kind, lines, lines, None, header_text(api, "no current data")
+    if kind == "partial" and not only_spec_prs_failed(api):
+        lines = partial_lines(api, prev, reason)
+        return kind, lines, lines, partial_state(api, prev), header_text(api)
+    failure = spec_prs_problem(api)
+    new_state = state(api) if kind == "normal" else spec_prs_only_state(api, prev)
+    return (kind, compose(api, prev, failure, reason, text_fits, len(DROPS)), render_blocks(api, prev, failure, reason),
+            new_state, header_text(api))
+
+
+def digest(api, prev, now, reason=None):
+    kind, text_lines, _, new_state, _ = message(api, prev, now, reason)
+    return kind, lines_text(texts_of(text_lines)), new_state
+
+
+def post(api, prev, now, reason=None):
+    kind, text_lines, block_lines, new_state, header = message(api, prev, now, reason)
+    found = blocks(header, block_lines)
+    return {"kind": kind, "state": new_state, "preview": preview(found),
+            "payload": slack_payload(notification(api, kind, prev, now, reason), found),
+            "fallback": slack_payload(lines_text(texts_of(text_lines)))}
+
+
+def without_urls(text):
+    return re.sub(r"\S+://\S+", "(URL left out)", text)
+
+
+def notification(api, kind, prev, now, reason=None):
+    name = escape(str(meta_name(api)))
+    if kind == "unavailable":
+        return f"{name} weekly · no current data · :warning: {escape(without_urls(unavailable_reason(api, now)))}"
+    eips = api["eips"]
+    parts = [f"{name} weekly · {day(eips['snapshot'])}", escape(eips['newest_release'])]
+    if kind == "partial" and not only_spec_prs_failed(api):
+        names = ", ".join(escape(p["source"]) for p in source_problems(api))
+        return " · ".join(parts + [f":warning: test results left out, a source failed: {names}"])
+    if what_changed(api, prev, reason)[2]:
+        parts.append(f'no changes since {day(prev["snapshot"])}')
+    parts.append(clients_note(api))
+    if spec_prs_problem(api):
+        parts.append(":warning: open spec PR list could not be read")
+    return " · ".join(parts)
+
+
+def first_failing(api, client, newest):
+    return next((sim, run) for sim, run in client_runs(api, client) if run and failing(run, newest))
+
+
+def clients_note(api):
+    newest = api["eips"]["newest_release"]
+    failing_now = failing_clients(api)
+    if failing_now:
+        counts = ((c, first_failing(api, c, newest)) for c in failing_now)
+        return "failing: " + ", ".join(f'{label(c)} {run["fails"]} {sim_name(sim)}' for c, (sim, run) in counts)
+    if all(client_clean(api, c, newest) for c in config.CLIENTS):
+        return "all clients clean"
+    return "no failures in complete runs, some runs missing"
 
 
 def clock():
     return datetime.now(timezone.utc)
 
 
+def write_json(path, doc):
+    with open(path, "w") as f:
+        json.dump(doc, f, indent=1, ensure_ascii=False)
+        f.write("\n")
+
+
 def main(args):
     prev, reason = saved_state(args.prev) if args.prev else (None, NO_STATE)
-    kind, text, new_state = digest(load(args.api), prev, clock(), reason)
-    print(text, end="")
+    found = post(load(args.api), prev, clock(), reason)
+    print(found["preview"], end="")
     if args.mode_out:
         with open(args.mode_out, "w") as f:
-            f.write(kind + "\n")
-    if args.state_out and new_state is not None:
+            f.write(found["kind"] + "\n")
+    if args.payload_out:
+        write_json(args.payload_out, found["payload"])
+    if args.fallback_out:
+        write_json(args.fallback_out, found["fallback"])
+    if args.state_out and found["state"] is not None:
         with open(args.state_out, "w") as f:
-            json.dump(new_state, f, indent=1, sort_keys=True)
+            json.dump(found["state"], f, indent=1, sort_keys=True)
             f.write("\n")

@@ -165,6 +165,8 @@ def main(argv=None):
     d.add_argument("--prev", metavar="FILE", help="state written by last week's digest; a missing file means no comparison")
     d.add_argument("--state-out", metavar="FILE", help="write this week's state here for the next digest; not written when the data is unavailable")
     d.add_argument("--mode-out", metavar="FILE", help="write the digest mode here: normal, partial or unavailable")
+    d.add_argument("--payload-out", metavar="FILE", help="write the Slack Block Kit payload here; stdout has the text of its blocks")
+    d.add_argument("--fallback-out", metavar="FILE", help="write the plain text Slack payload here, posted only if the webhook refuses the blocks")
     d.set_defaults(fn=digest.main)
     sub.add_parser("pr-impact", help="which tracked EIPs a pull request touches, with their current status")
     args = p.parse_args(argv)
