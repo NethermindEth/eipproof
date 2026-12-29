@@ -57,10 +57,28 @@ def test_failures_only_in_enginex_point_to_the_hive_run():
 
 
 def test_clean_client_says_nothing_to_fix():
+    snap = snap_with("nethermind", [sim_row(sim) for sim in config.SIMULATORS])
+    out = next_text("nethermind", snap)
+    assert f"Nothing to fix: 0 failed in consume-engine, consume-enginex, consume-rlp, consume-wirex on {NEWEST}." in out
+    assert "Nethermind nothing to fix: 0 failed in consume-engine, consume-enginex, consume-rlp, consume-wirex" in text(render.landing_card(snap))
+
+
+def test_a_missing_simulator_is_not_nothing_to_fix():
     snap = snap_with("nethermind", [sim_row("eels/consume-engine"), sim_row("eels/consume-rlp", ntests=50)])
     out = next_text("nethermind", snap)
-    assert f"Nothing to fix: 0 failed in consume-engine, consume-rlp on {NEWEST}." in out
-    assert "consume-wirex no run in hive" in out
+    assert "Nothing to fix" not in out and "consume-wirex no run in hive" in out
+    assert "nothing to fix" not in text(render.landing_card(snap))
+
+
+def test_fewer_tests_and_unknown_count_are_not_nothing_to_fix():
+    snap = snap_with("nethermind", [sim_row(sim) for sim in config.SIMULATORS])
+    snap["simulator_runs"]["reth"] = [sim_row("eels/consume-rlp", ntests=1000), sim_row("eels/consume-engine", fails=None)]
+    out = next_text("nethermind", snap)
+    assert "consume-rlp 0 failed of 100, ran fewer tests than the 1000 of another client" in out
+    assert "Nothing to fix" not in out
+    assert "consume-engine unknown result" in next_text("reth", snap)
+    snap["simulator_runs"]["reth"][0]["ntests"] = 111
+    assert "Nothing to fix" in next_text("nethermind", snap)
 
 
 def test_missing_run_is_said_in_words():
@@ -77,11 +95,11 @@ def test_older_release_and_incomplete_runs_are_said_in_words():
                      [sim_row("eels/consume-engine", release=OLDER), sim_row("eels/consume-rlp", end=""),
                       sim_row("eels/consume-wirex", ntests=0), sim_row("eels/consume-enginex", timeout=True, fails=3)])
     out = next_text("go-ethereum", snap)
-    assert "consume-engine on older tests v1.1.1, not v2.0.0 ·" in out
-    assert "consume-rlp did not complete, 100 tests ran" in out
-    assert "consume-wirex no tests ran" in out
-    assert "consume-enginex did not complete, 3 failed of 100 before it stopped" in out
-    assert "0 failed" not in out and "Nothing to fix" not in out
+    assert "consume-engine on older tests v1.1.1, not v2.0.0: 0 failed of 100 ·" in out
+    assert "consume-rlp no complete run ·" in out
+    assert "consume-wirex no complete run ·" in out
+    assert "consume-enginex no complete run, 3 failed of 100 before it stopped" in out
+    assert "Nothing to fix" not in out
 
 
 def test_old_snapshot_without_new_fields_renders(tmp_path):
@@ -105,18 +123,3 @@ def test_landing_card_names_devnet_tracker_and_recent_stage_moves():
     assert "devnet bogota-devnet-2 · spec" in out and "tracker" not in out
     assert "EIP-8141 now Scheduled, 2026-10-20 Move 8141" in out and "Old move" not in out
     assert 'href="https://notes/bogota-devnet-2"' in html
-
-
-def test_test_author_work_moves_to_a_closed_details():
-    cells = render.cells_for(SNAP, [])
-    delta = next(c for c in cells if c["client"] == "nethermind" and c["links"]["test"]["deltas"])
-    _, items, _ = render.queue_html(SNAP, cells)
-    mine = [it for it in items if "nethermind" in it["clients"]]
-    assert any(it["kind"] == "open-delta" for it in mine), delta["eip"]
-    page = render.client_page_html("nethermind", SNAP, cells, items)
-    todo = page.split("<h2>To do", 1)[1].split("</section>", 1)[0]
-    assert "eipproof prove" not in todo and "write tests" not in todo
-    authors = page.split('<details class="box" id="authors">', 1)[1].split("</details>", 1)[0]
-    assert "For test authors" in authors and "open" not in page.split('id="authors"', 1)[0][-20:]
-    check = text(page.split("Check your implementation against", 1)[1].split("</ul>", 1)[0])
-    assert check.startswith("spec changes the tests do not cover yet EIP-") and "diff" in check

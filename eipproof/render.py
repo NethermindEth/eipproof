@@ -5,7 +5,7 @@ import os
 import re
 from datetime import datetime
 
-from . import build, codepr, config, diverge, handoff, impact, index, reproduce
+from . import build, codepr, config, diverge, handoff, impact, index, reproduce, runstate
 from .chain import EELS, cell_action, chain, delta_verbs, eels_action, eels_todo, headline_text, queue, release_short
 
 E = html.escape
@@ -1661,30 +1661,42 @@ def next_runs(client, snap):
     return [config.SIMULATOR], [run_entry({**row, "simulator": config.SIMULATOR}, run)]
 
 
-def run_words(entry, newest):
-    count = f'{entry["fails"]} failed of {entry["ntests"]}'
-    if not entry["ntests"]:
-        return "no tests ran"
+def all_runs(snap):
+    return [e for c in config.CLIENTS for e in next_runs(c, snap)[1]]
+
+
+def run_words(entry, newest, runs):
+    if entry is None:
+        return "no run in hive"
     if not entry["complete"]:
-        return "did not complete" + (f", {count} before it stopped" if entry["fails"] else f', {entry["ntests"]} tests ran')
-    if not entry.get("release"):
-        return "on unknown tests" + (f", {count}" if entry["fails"] else "")
-    if entry["release"] != newest:
-        return f'on older tests {release_short(entry["release"])}, not {release_short(newest)}' + (f", {count}" if entry["fails"] else "")
-    return count
+        return "no complete run" + (f', {entry["fails"]} failed of {entry["ntests"]} before it stopped' if entry.get("fails") else "")
+    if not runstate.known_result(entry):
+        return "unknown result"
+    words = f'{entry["fails"]} failed of {entry["ntests"]}'
+    if not runstate.on_newest(entry, newest):
+        words = f'on older tests {release_short(entry["release"]) if entry.get("release") else "of an unknown release"}, not {release_short(newest)}: {words}'
+    maximum = runstate.fewer_tests(runs, entry)
+    return words + (f", ran fewer tests than the {maximum} of another client" if maximum else "")
 
 
-def run_rows(sims, entries, newest):
+def sim_pairs(sims, entries):
     by = {e["simulator"]: e for e in entries}
+    return [(sim, by.get(sim)) for sim in sims]
+
+
+def run_rows(sims, entries, newest, runs):
     rows = []
-    for sim in sims:
-        e = by.get(sim)
+    for sim, e in sim_pairs(sims, entries):
         if e is None:
-            rows.append(f'<tr><th class="row">{E(sim_label(sim))}</th><td class="muted">no run in hive</td></tr>')
+            rows.append(f'<tr><th class="row">{E(sim_label(sim))}</th><td class="muted">{run_words(e, newest, runs)}</td></tr>')
             continue
-        rows.append(f'<tr><th class="row">{E(sim_label(sim))}</th><td>{E(run_words(e, newest))}'
+        rows.append(f'<tr><th class="row">{E(sim_label(sim))}</th><td>{E(run_words(e, newest, runs))}'
                     f'<small class="muted"> &middot; {E(e.get("release") or "release unknown")} &middot; {E((e.get("start") or "")[:10])} &middot; </small>{a(e["url"], "hive run")}</td></tr>')
     return "".join(rows)
+
+
+def nothing_to_fix(sims, entries, newest, runs):
+    return sims == config.SIMULATORS and runstate.all_clean(sim_pairs(sims, entries), newest, runs)
 
 
 def group_rows(groups, snap):
@@ -1717,11 +1729,10 @@ def groups_html(entries, snap):
     return "".join(out)
 
 
-def clean_line(entries, newest):
-    if any(e["fails"] for e in entries):
+def clean_line(sims, entries, newest, runs):
+    if not nothing_to_fix(sims, entries, newest, runs):
         return ""
-    clean = [sim_label(e["simulator"]) for e in entries if e["complete"] and e.get("release") == newest]
-    return f'<p data-mark="clean">Nothing to fix: 0 failed in {E(", ".join(clean))} on {E(newest)}.</p>' if clean else ""
+    return f'<p data-mark="clean">Nothing to fix: 0 failed in {E(", ".join(sim_label(s) for s in sims))} on {E(newest)}.</p>'
 
 
 def spec_checks_html(items, snap):
@@ -1741,11 +1752,11 @@ def spec_checks_html(items, snap):
 
 def next_html(client, snap, items):
     sims, entries = next_runs(client, snap)
-    newest = snap["newest_release"]
+    newest, runs = snap["newest_release"], all_runs(snap)
     note = "" if len(sims) > 1 else f'<p class="muted">This snapshot has the {E(config.SIMULATOR)} run only.</p>'
     return (f'<section id="next"><h2>What to do next</h2><h3>Failed tests <span class="muted small">newest hive run of each simulator</span></h3>'
-            f'<div class="wrap"><table class="m list">{run_rows(sims, entries, newest)}</table></div>{note}'
-            f'{groups_html(entries, snap)}{reproduce_html(client, snap)}{clean_line(entries, newest)}{spec_checks_html(items, snap)}</section>')
+            f'<div class="wrap"><table class="m list">{run_rows(sims, entries, newest, runs)}</table></div>{note}'
+            f'{groups_html(entries, snap)}{reproduce_html(client, snap)}{clean_line(sims, entries, newest, runs)}{spec_checks_html(items, snap)}</section>')
 
 
 def stage_moves(snap):
@@ -1761,6 +1772,12 @@ def stage_moves(snap):
 
 def card_row(key, value):
     return f'<div class="kv"><span class="k">{key}</span><span class="v">{value}</span></div>'
+
+
+def client_card_words(sims, entries, newest, runs):
+    if nothing_to_fix(sims, entries, newest, runs):
+        return f'nothing to fix: 0 failed in {E(", ".join(sim_label(s) for s in sims))}'
+    return " &middot; ".join(f'{E(sim_label(sim))} {E(run_words(e, newest, runs))}' for sim, e in sim_pairs(sims, entries))
 
 
 def landing_card(snap):
@@ -1779,11 +1796,11 @@ def landing_card(snap):
     moves = stage_moves(snap)
     if moves:
         rows.append(kv(f"stage moves, {STAGE_MOVE_DAYS} days", "<br>".join(moves)))
+    runs = all_runs(snap)
     for client in config.CLIENTS:
         sims, entries = next_runs(client, snap)
         if entries:
-            rows.append(card_row(a_local(client_href(client), config.CLIENT_LABEL[client]),
-                                 " &middot; ".join(f'{E(sim_label(e["simulator"]))} {E(run_words(e, newest))}' for e in entries)))
+            rows.append(card_row(a_local(client_href(client), config.CLIENT_LABEL[client]), client_card_words(sims, entries, newest, runs)))
     return f'<div class="card" data-mark="fork-card">{"".join(rows)}</div>' if rows else ""
 
 
