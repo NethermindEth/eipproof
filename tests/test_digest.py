@@ -1248,3 +1248,30 @@ def test_oversized_source_errors_do_not_bypass_slack_limits(tmp_path):
     found = digest.post(api, last_week(api), NOW_LIVE)
     assert found["kind"] == "unavailable" and not found["state"]
     assert all(len(digest.visible(text)) <= 1800 for text in [found["preview"], found["fallback"]["text"]])
+
+
+@pytest.mark.parametrize("snapshot", [SNAP_LIVE, "2026-12-29T00:00:00Z"])
+def test_cli_skips_delivered_snapshots_but_allows_preview(tmp_path, monkeypatch, capsys, snapshot):
+    monkeypatch.setattr(digest, "clock", lambda: NOW_LIVE)
+    path = write_api(tmp_path)
+    prev, state, mode, payload = (tmp_path / name for name in ("prev", "state", "mode", "payload"))
+    digest.write_json(prev, {**digest.state(digest.load(path)), "snapshot": snapshot})
+    args = ["digest", "--api", path, "--prev", str(prev), "--mode-out", str(mode), "--state-out", str(state), "--payload-out", str(payload)]
+    cli.main(args)
+    assert mode.read_text().strip() == "already-posted"
+    assert not state.exists() and not payload.exists()
+    capsys.readouterr()
+    cli.main(args + ["--dry-run"])
+    assert "Hegotá weekly" in capsys.readouterr().out and payload.exists() and not state.exists()
+
+
+def test_failed_state_fetch_stops_before_build(tmp_path):
+    import subprocess
+    import yaml
+    with open(".github/workflows/hegota-digest.yml") as f:
+        steps = yaml.safe_load(f)["jobs"]["digest"]["steps"]
+    build = next(s["run"] for s in steps if "-m eipproof.cli digest" in s.get("run", ""))
+    script = 'git() { if [ "$1" = fetch ]; then echo fetch; return 1; fi; }\nsleep() { :; }\n'
+    result = subprocess.run(["bash", "-e", "-c", script + build.split(".venv/bin/python")[0]],
+                            env={**os.environ, "RUNNER_TEMP": str(tmp_path), "DATA_BRANCH": "data"}, capture_output=True, text=True)
+    assert result.returncode != 0 and result.stdout.splitlines().count("fetch") == 3

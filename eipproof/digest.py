@@ -1060,10 +1060,13 @@ def digest(api, prev, now, reason=None):
     return kind, lines_text(texts_of(text_lines)), new_state
 
 
-def post(api, prev, now, reason=None, check_release=False):
+def post(api, prev, now, reason=None, check_release=False, dry_run=False):
     try:
         if isinstance(api, str):
             api = load(api)
+        if prev and not dry_run and isinstance(api.get("eips"), dict) and api["eips"].get("snapshot"):
+            if parse_time(prev["snapshot"]) >= parse_time(api["eips"]["snapshot"]):
+                return {"kind": "already-posted", "state": None, "preview": "Snapshot already posted.\n"}
         if check_release and not unavailable_reason(api, now):
             tag = api["eips"]["newest_release"]
             if tag_missing(tag):
@@ -1161,16 +1164,18 @@ def tag_missing(tag):
 
 def main(args):
     prev, reason = saved_state(args.prev) if args.prev else (None, NO_STATE)
-    found = post(args.api, prev, clock(), reason, args.check_release)
+    found = post(args.api, prev, clock(), reason, args.check_release, args.dry_run)
     print(found["preview"], end="")
     if args.mode_out:
         with open(args.mode_out, "w") as f:
             f.write(found["kind"] + "\n")
+    if found["kind"] == "already-posted":
+        return
     if args.payload_out:
         write_json(args.payload_out, found["payload"])
     if args.fallback_out:
         write_json(args.fallback_out, found["fallback"])
-    if args.state_out and found["state"] is not None:
+    if not args.dry_run and args.state_out and found["state"] is not None:
         with open(args.state_out, "w") as f:
             json.dump(found["state"], f, indent=1, sort_keys=True)
             f.write("\n")
