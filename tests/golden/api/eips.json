@@ -25,9 +25,18 @@
    "eip": "8141",
    "head": "dc5d5fa688b7fe87b95a907fcc128b4fde2f4d2f",
    "page": "https://nethermindeth.github.io/eipproof/eip-8141.html",
+   "spec_commits": [
+    {
+     "commit": "dc5d5fa688b7fe87b95a907fcc128b4fde2f4d2f",
+     "date": "2026-11-01T04:20:25-07:00",
+     "subject": "Update EIP-8141: Transaction nonce check boundary",
+     "url": "https://github.com/ethereum/EIPs/commit/dc5d5fa688b7fe87b95a907fcc128b4fde2f4d2f"
+    }
+   ],
    "stage": [
     "Scheduled"
    ],
+   "stage_commit": null,
    "status": "Draft",
    "test_dir": "tests/bogota/eip8141_frame_transactions",
    "title": "Frame Transaction"
@@ -57,9 +66,18 @@
    "eip": "7906",
    "head": "9099f412d228ec80ec27b713df6da61993bf4702",
    "page": "https://nethermindeth.github.io/eipproof/eip-7906.html",
+   "spec_commits": [
+    {
+     "commit": "9099f412d228ec80ec27b713df6da61993bf4702",
+     "date": "2026-10-27T11:42:30Z",
+     "subject": "Update EIP-7906: say where storage-kept nonce changes appear",
+     "url": "https://github.com/ethereum/EIPs/commit/9099f412d228ec80ec27b713df6da61993bf4702"
+    }
+   ],
    "stage": [
     "Considered"
    ],
+   "stage_commit": null,
    "status": "Draft",
    "test_dir": "tests/bogota/eip7906_transaction_assertions",
    "title": "Transaction Assertions via State Diff Opcode"
@@ -72,9 +90,11 @@
    "eip": "8250",
    "head": "1a086d5c67cdcf3a134cc571eb4bb4b9bed6fb02",
    "page": "https://nethermindeth.github.io/eipproof/eip-8250.html",
+   "spec_commits": [],
    "stage": [
     "Considered"
    ],
+   "stage_commit": null,
    "status": "Draft",
    "test_dir": "tests/bogota/eip8250_keyed_nonces",
    "title": "Keyed Nonces for Frame Transactions"
@@ -87,9 +107,11 @@
    "eip": "8151",
    "head": "e2fad38cfe2d441614fbb3c7eaedce2f661b1886",
    "page": "https://nethermindeth.github.io/eipproof/eip-8151.html",
+   "spec_commits": [],
    "stage": [
     "Considered"
    ],
+   "stage_commit": null,
    "status": "Draft",
    "test_dir": "tests/bogota/eip8151_account_code_restricted_ecrecover",
    "title": "Account Code Restricted ecRecover"
@@ -102,9 +124,11 @@
    "eip": "8272",
    "head": "5e32ce9abb16d8a8d1a55b65fc2aa55b606b882c",
    "page": "https://nethermindeth.github.io/eipproof/eip-8272.html",
+   "spec_commits": [],
    "stage": [
     "Considered"
    ],
+   "stage_commit": null,
    "status": "Draft",
    "test_dir": "tests/bogota/eip8272_recent_roots",
    "title": "Recent Roots for Frame Transactions"
@@ -117,9 +141,11 @@
    "eip": "8298",
    "head": "f4a9f9655ee88ed923ceac6cb6271820477e11c5",
    "page": "https://nethermindeth.github.io/eipproof/eip-8298.html",
+   "spec_commits": [],
    "stage": [
     "Considered"
    ],
+   "stage_commit": null,
    "status": "Draft",
    "test_dir": "tests/bogota/eip8298_setcodefrom",
    "title": "SETCODEFROM Code Reuse Instruction"
@@ -132,9 +158,11 @@
    "eip": "4758",
    "head": "1a0895b7f5adb56df83ca27aa15381ef0705aa74",
    "page": "https://nethermindeth.github.io/eipproof/eip-4758.html",
+   "spec_commits": [],
    "stage": [
     "Considered"
    ],
+   "stage_commit": null,
    "status": "Stagnant",
    "test_dir": "tests/bogota/eip4758_sendall",
    "title": "Deactivate SELFDESTRUCT"
@@ -147,9 +175,11 @@
    "eip": "8253",
    "head": "0cc66cb8a489925c5a56ff2df112cbcd1293c148",
    "page": "https://nethermindeth.github.io/eipproof/eip-8253.html",
+   "spec_commits": [],
    "stage": [
     "Considered"
    ],
+   "stage_commit": null,
    "status": "Draft",
    "test_dir": "tests/bogota/eip8253_bump_nonce_of_zero_nonce_storage_accounts",
    "title": "Bump nonce of zero-nonce storage accounts"

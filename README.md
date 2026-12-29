@@ -22,6 +22,8 @@ GitHub repo traffic, includes maintainers; not site visits. Recorded once a day 
 - Open spec PRs are shown as an overlay only. They are not spec yet.
 - A cell that is not proven becomes an item in the work queue (`queue.html`).
 
+The matrix reads `eels/consume-engine` only. `api/client/<client>.json` also lists, under `runs`, the newest hive run of the client in each simulator of `config.SIMULATORS` (engine, enginex, rlp, wirex): the release from the run's sim log, failed and total from the hive listing, and `complete` (tests ran and the run did not time out). The run the matrix uses also has its image and `failure_groups`, the failed tests counted by EIP and test function. `api/eips.json` gives each EIP the commit of the fork's meta EIP (EIP-8081 for Bogotá, EIP-7773 for Glamsterdam) that last moved its stage (`stage_commit`) and the subjects of the spec commits that tests lack (`spec_commits`). `api/releases.json` `notes` has the devnet and tracker named in the newest release's notes, each link only if it answered at build time.
+
 ## Code and PRs (a hint, not a verdict)
 
 Each EIP page also shows one line per client: what the client's own repo says about the EIP. EL EIPs list the 5 EL clients; CL EIPs list Lighthouse, Prysm, Lodestar, Nimbus and Grandine; EIPs on both layers list all 10. `api/code.json` has the same data.

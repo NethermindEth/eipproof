@@ -2,6 +2,7 @@
  "fork": "bogota",
  "hive": "https://hive.ethpandaops.io/bogota",
  "newest_release": "tests-bogota-devnet@v2.0.0",
+ "notes": null,
  "other_runs": [],
  "releases": [
   {
