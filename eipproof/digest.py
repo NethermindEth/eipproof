@@ -1070,12 +1070,11 @@ def post(api, prev, now, reason=None, check_release=False, dry_run=False):
     try:
         if isinstance(api, str):
             api = load(api)
-        if prev and not dry_run and isinstance(api.get("eips"), dict) and api["eips"].get("snapshot"):
-            if parse_time(prev["snapshot"]) >= parse_time(api["eips"]["snapshot"]):
+        if not unavailable_reason(api, now):
+            if prev and not dry_run and parse_time(prev["snapshot"]) >= parse_time(api["eips"]["snapshot"]):
                 return {"kind": "already-posted", "state": None, "preview": "Snapshot already posted.\n"}
-        if check_release and not unavailable_reason(api, now):
             tag = api["eips"]["newest_release"]
-            if tag_missing(tag):
+            if check_release and tag_missing(tag):
                 return failed_post(f"execution-specs release tag {tag} not found (HTTP 404)")
         return compose_post(api, prev, now, reason)
     except Exception:

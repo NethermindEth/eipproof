@@ -3,7 +3,7 @@ import json
 import os
 import re
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -1253,6 +1253,16 @@ def test_oversized_source_errors_do_not_bypass_slack_limits(tmp_path):
     found = digest.post(api, last_week(api), NOW_LIVE)
     assert found["kind"] == "unavailable" and not found["state"]
     assert all(len(digest.visible(text)) <= 1800 for text in [found["preview"], found["fallback"]["text"]])
+
+
+def test_frozen_posted_snapshot_warns_after_a_week(tmp_path):
+    api = live(tmp_path)
+    prev = digest.state(api)
+    snapshot = digest.parse_time(prev["snapshot"])
+    assert digest.post(api, prev, snapshot + timedelta(hours=1))["kind"] == "already-posted"
+    found = digest.post(api, prev, snapshot + timedelta(days=7))
+    assert found["kind"] == "unavailable" and found["state"] is None
+    assert "no current data" in found["preview"] and "7 days old" in found["preview"]
 
 
 @pytest.mark.parametrize("snapshot", [SNAP_LIVE, "2026-12-29T00:00:00Z"])

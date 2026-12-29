@@ -82,7 +82,7 @@ make digest-local                 # site/api after make build
 make digest-check API=site/api PREV=file
 ```
 
-The first post, an old state format, or a change of fork, Hive group or release line resets the comparison. A reset covers 28 days of test releases, fork decisions and spec commits not yet tested. Otherwise the baseline is the last delivered snapshot (`digest/bogota.json` on `data`). A missing branch or state file starts a first post. A failed state fetch is retried and stops delivery if it still fails. An equal or newer saved snapshot skips delivery and state updates with an `already-posted` notice. Previews (`--dry-run` and the Make targets) still work.
+The first post, an old state format, or a change of fork, Hive group or release line resets the comparison. A reset covers 28 days of test releases, fork decisions and spec commits not yet tested. Otherwise the baseline is the last delivered snapshot (`digest/bogota.json` on `data`). A missing branch or state file starts a first post. A failed state fetch is retried and stops delivery if it still fails. When current data is available, an equal or newer saved snapshot skips delivery and state updates with an `already-posted` notice. Previews (`--dry-run` and the Make targets) still work.
 
 `api/eips.json` includes 60 days of stage moves across all of EIP-8081, including untracked EIPs. If history is unavailable the post says so and weekly comparisons fall back to saved stages.
 
