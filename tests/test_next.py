@@ -2,6 +2,8 @@ import copy
 import html as htmllib
 import re
 
+import pytest
+
 from eipproof import build, cli, config, render
 
 SNAP = build.load_snapshot(f"{cli.ROOT}/snapshots/2026-11-03.json")
@@ -166,3 +168,13 @@ def test_test_author_work_moves_to_a_closed_details():
     assert "For test authors" in authors and "open" not in page.split('id="authors"', 1)[0][-20:]
     check = text(page.split("Check your implementation against", 1)[1].split("</ul>", 1)[0])
     assert check.startswith("spec changes the tests do not cover yet EIP-") and "diff" in check
+
+
+@pytest.mark.parametrize("end, words", [("2026-10-29T03:00:00Z", "5 days old"), ("2026-11-05T03:00:00Z", "age unknown")])
+def test_an_old_or_undated_run_is_not_nothing_to_fix(end, words):
+    snap = snap_with("nethermind", [sim_row(sim, end=end if sim == "eels/consume-rlp" else "2026-11-03T03:00:00Z")
+                                    for sim in config.SIMULATORS])
+    out = next_text("nethermind", snap)
+    card = text(render.landing_card(snap))
+    assert f"consume-rlp 0 failed of 100 ({words})" in out and "Nothing to fix" not in out
+    assert f"consume-rlp 0 failed of 100 ({words})" in card and "nothing to fix" not in card

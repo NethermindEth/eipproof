@@ -23,7 +23,7 @@ DROPS = ("failure groups after the first", f"spec commits after {FEW_SPEC_COMMIT
 WHOLE = {"failure groups": DROPS[0], "spec commits": DROPS[1], "tests behind spec": DROPS[2]}
 LINK = re.compile(r"<[^|>]+\|([^>]+)>")
 MAX_AGE = timedelta(hours=24)
-MAX_RUN_AGE = timedelta(days=3)
+MAX_RUN_AGE = runstate.MAX_RUN_AGE
 MAX_AHEAD = timedelta(hours=1)
 PAGES_RUNS = f"https://github.com/{config.SELF_REPO}/actions/workflows/pages.yml"
 REQUIRED = {"eips": ("fork", "snapshot", "newest_release", "eips"), "changes": ("pending",),
@@ -73,13 +73,8 @@ def load(src):
     return api
 
 
-def parse_time(stamp):
-    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(timezone.utc)
-
-
-def age_text(delta):
-    hours = int(abs(delta).total_seconds() // 3600)
-    return plural(hours // 24, "day") if hours >= 48 else plural(hours, "hour")
+parse_time = runstate.parse_time
+age_text = runstate.age_text
 
 
 def require(value, kind, name):
@@ -296,13 +291,7 @@ def client_runs(api, client):
 
 
 def run_age(api, run):
-    try:
-        age = parse_time(api["eips"]["snapshot"]) - parse_time(run.get("end"))
-    except (ValueError, AttributeError, TypeError, OverflowError):
-        return "age unknown"
-    if age < timedelta(0):
-        return "age unknown"
-    return f"{age_text(age)} old" if age > MAX_RUN_AGE else None
+    return runstate.run_age(run, api["eips"]["snapshot"])
 
 
 def configured_runs(api):

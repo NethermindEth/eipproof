@@ -1665,7 +1665,7 @@ def all_runs(snap):
     return [e for c in config.CLIENTS for e in next_runs(c, snap)[1]]
 
 
-def run_words(entry, newest, runs):
+def run_words(entry, newest, runs, taken):
     if entry is None:
         return "no run in hive"
     if not entry["complete"]:
@@ -1676,7 +1676,8 @@ def run_words(entry, newest, runs):
     if not runstate.on_newest(entry, newest):
         words = f'on older tests {release_short(entry["release"]) if entry.get("release") else "of an unknown release"}, not {release_short(newest)}: {words}'
     maximum = runstate.fewer_tests(runs, entry)
-    return words + (f", ran fewer tests than the {maximum} of another client" if maximum else "")
+    age = runstate.run_age(entry, taken)
+    return words + (f", ran fewer tests than the {maximum} of another client" if maximum else "") + (f" ({age})" if age else "")
 
 
 def sim_pairs(sims, entries):
@@ -1684,19 +1685,19 @@ def sim_pairs(sims, entries):
     return [(sim, by.get(sim)) for sim in sims]
 
 
-def run_rows(sims, entries, newest, runs):
+def run_rows(sims, entries, newest, runs, taken):
     rows = []
     for sim, e in sim_pairs(sims, entries):
         if e is None:
-            rows.append(f'<tr><th class="row">{E(sim_label(sim))}</th><td class="muted">{run_words(e, newest, runs)}</td></tr>')
+            rows.append(f'<tr><th class="row">{E(sim_label(sim))}</th><td class="muted">{run_words(e, newest, runs, taken)}</td></tr>')
             continue
-        rows.append(f'<tr><th class="row">{E(sim_label(sim))}</th><td>{E(run_words(e, newest, runs))}'
+        rows.append(f'<tr><th class="row">{E(sim_label(sim))}</th><td>{E(run_words(e, newest, runs, taken))}'
                     f'<small class="muted"> &middot; {E(e.get("release") or "release unknown")} &middot; {E((e.get("start") or "")[:10])} &middot; </small>{a(e["url"], "hive run")}</td></tr>')
     return "".join(rows)
 
 
-def nothing_to_fix(sims, entries, newest, runs):
-    return sims == config.SIMULATORS and runstate.all_clean(sim_pairs(sims, entries), newest, runs)
+def nothing_to_fix(sims, entries, newest, runs, taken):
+    return sims == config.SIMULATORS and runstate.all_clean(sim_pairs(sims, entries), newest, runs, taken)
 
 
 def group_rows(groups, snap):
@@ -1729,8 +1730,8 @@ def groups_html(entries, snap):
     return "".join(out)
 
 
-def clean_line(sims, entries, newest, runs):
-    if not nothing_to_fix(sims, entries, newest, runs):
+def clean_line(sims, entries, newest, runs, taken):
+    if not nothing_to_fix(sims, entries, newest, runs, taken):
         return ""
     return f'<p data-mark="clean">Nothing to fix: 0 failed in {E(", ".join(sim_label(s) for s in sims))} on {E(newest)}.</p>'
 
@@ -1752,11 +1753,11 @@ def spec_checks_html(items, snap):
 
 def next_html(client, snap, items):
     sims, entries = next_runs(client, snap)
-    newest, runs = snap["newest_release"], all_runs(snap)
+    newest, runs, taken = snap["newest_release"], all_runs(snap), snap["taken_at"]
     note = "" if len(sims) > 1 else f'<p class="muted">This snapshot has the {E(config.SIMULATOR)} run only.</p>'
     return (f'<section id="next"><h2>What to do next</h2><h3>Failed tests <span class="muted small">newest hive run of each simulator</span></h3>'
-            f'<div class="wrap"><table class="m list">{run_rows(sims, entries, newest, runs)}</table></div>{note}'
-            f'{groups_html(entries, snap)}{reproduce_html(client, snap)}{clean_line(sims, entries, newest, runs)}{spec_checks_html(items, snap)}</section>')
+            f'<div class="wrap"><table class="m list">{run_rows(sims, entries, newest, runs, taken)}</table></div>{note}'
+            f'{groups_html(entries, snap)}{reproduce_html(client, snap)}{clean_line(sims, entries, newest, runs, taken)}{spec_checks_html(items, snap)}</section>')
 
 
 def stamp(text):
@@ -1808,10 +1809,10 @@ def card_row(key, value):
     return f'<div class="kv"><span class="k">{key}</span><span class="v">{value}</span></div>'
 
 
-def client_card_words(sims, entries, newest, runs):
-    if nothing_to_fix(sims, entries, newest, runs):
+def client_card_words(sims, entries, newest, runs, taken):
+    if nothing_to_fix(sims, entries, newest, runs, taken):
         return f'nothing to fix: 0 failed in {E(", ".join(sim_label(s) for s in sims))}'
-    return " &middot; ".join(f'{E(sim_label(sim))} {E(run_words(e, newest, runs))}' for sim, e in sim_pairs(sims, entries))
+    return " &middot; ".join(f'{E(sim_label(sim))} {E(run_words(e, newest, runs, taken))}' for sim, e in sim_pairs(sims, entries))
 
 
 def landing_card(snap):
@@ -1834,7 +1835,7 @@ def landing_card(snap):
     for client in config.CLIENTS:
         sims, entries = next_runs(client, snap)
         if entries:
-            rows.append(card_row(a_local(client_href(client), config.CLIENT_LABEL[client]), client_card_words(sims, entries, newest, runs)))
+            rows.append(card_row(a_local(client_href(client), config.CLIENT_LABEL[client]), client_card_words(sims, entries, newest, runs, snap["taken_at"])))
     return f'<div class="card" data-mark="fork-card">{"".join(rows)}</div>' if rows else ""
 
 
