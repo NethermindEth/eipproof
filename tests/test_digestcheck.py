@@ -238,3 +238,16 @@ def test_unavailable_notice_requires_explicit_opt_in(tmp_path, monkeypatch):
     args = [str(payload), "--api", str(tmp_path)]
     assert digestcheck.main(args) == 1
     assert digestcheck.main(args + ["--allow-unavailable"]) == 0
+
+
+def test_checker_compares_old_run_totals_against_hive(monkeypatch):
+    stub(monkeypatch, 2)
+    api = fake_api()
+    api["eips"]["newest_release"] = "tests-hegota-devnet@v1.0.1"
+    api["clients"]["besu"]["runs"] = [{**RUN, "ntests": 20}]
+    monkeypatch.setattr(digestcheck, "result_doc", lambda r, cache: (None, None, (2, r["ntests"])))
+    line = 'Reth ran fewer tests: <https://example.org/?suiteid=r.json|2 engine (v1.0.0) (10 of 20 tests)>'
+    for value, expected in [(line, 0), (line.replace("20 tests", "21 tests"), 1), (line.replace("10 of", "9 of"), 1)]:
+        report = digestcheck.Report()
+        digestcheck.check_clients(value, api, report, {})
+        assert report.failures == expected

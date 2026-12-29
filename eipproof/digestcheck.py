@@ -22,7 +22,8 @@ NOTE_CLIENT = re.compile(r"^(\S+) (\d+) (\w+)$")
 DEVNET_SPEC = re.compile(r"<(https://notes\.ethereum\.org/@ethpandaops/([^|>]+))\|(\S+) spec>")
 DEVNET_TRACKER = re.compile(r"<(https://github\.com/ethereum/execution-specs/issues/\d+)\|test release tracker>")
 CLIENT_LINE = re.compile(r"^\*<[^|]+\|([^>]+)>\*: (.+)$")
-PART_COUNT = re.compile(r"^<([^|>]+)\|(\d+) (\w+)>$")
+FEWER = re.compile(r"^(\S+) ran fewer tests: (.+)$")
+PART_COUNT = re.compile(r"^<([^|>]+)\|(\d+|unknown result) (\w+)(?: \(([^() ]+)\))?(?: \((\d+) of (\d+) tests\))?>$")
 PART_ZERO = re.compile(r"^0 (\w+)$")
 PART_MISSING = re.compile(r"^no (complete )?(\w+) run$")
 PART_OLD = re.compile(r"^(\w+) on (\S+)$")
@@ -58,7 +59,7 @@ TEXT_ONLY = [re.compile(p) for p in (r"^_Left out to fit Slack: .+\._$", r"^(?:\
                                        r"^• <[^|]+\|[A-Za-z][\w-]*>: (?!\d).+$", r"^:warning: .+$",
                                        r"^• Stage commits: <https://github\.com/ethereum/EIPs/commits/master/EIPS/eip-\d+\.md\|EIP-\d+ log>$")]
 LABELS = {v: k for k, v in config.CLIENT_LABEL.items()}
-KNOWN = [TITLE, HEADER, CLIENT_LINE, CLEAN_LINE, GROUPS, CLIENTS_HEAD, BEHIND, BEHIND_SUMMARY, STAGE, SPEC, RESULT_CHANGE, NEW_RELEASE,
+KNOWN = [FEWER, TITLE, HEADER, CLIENT_LINE, CLEAN_LINE, GROUPS, CLIENTS_HEAD, BEHIND, BEHIND_SUMMARY, STAGE, SPEC, RESULT_CHANGE, NEW_RELEASE,
          TITLE_RELEASE, IMAGES, OTHER_IMAGE, FOOTER, RECENT_HEAD, RECENT_RELEASES, RECENT_STAGE, GROUPED_STAGE, RECENT_SPEC, SCOPE]
 
 
@@ -112,7 +113,7 @@ def api_run(api, client, sim):
     return next((r for r in api["clients"][client].get("runs") or [] if r["simulator"] == f"eels/consume-{sim}"), None)
 
 
-def check_count(api, client, sim, fails, total, report, cache, url=None):
+def check_count(api, client, sim, fails, total, report, cache, url=None, old=None):
     run = api_run(api, client, sim)
     if run is None:
         report.check(False, f"{client} {sim}", "no run in the API")
@@ -123,7 +124,8 @@ def check_count(api, client, sim, fails, total, report, cache, url=None):
     if url is not None:
         report.check(f"suiteid={result_file(run)}" in url, f"{client} {sim} link", url)
     release = index.release_from_simlog(sources.hive_simlog_head(run_simlog(run)))
-    report.check(release == api["eips"]["newest_release"], f"{client} {sim} release", f"sim log names {release}")
+    expected = run["release"] if old else api["eips"]["newest_release"]
+    report.check(release == expected and (not old or release_short(release) == old), f"{client} {sim} release", f"sim log names {release}")
 
 
 @functools.cache
@@ -135,9 +137,27 @@ def run_simlog(run):
     return listing_by_file()[result_file(run)]["simLog"]
 
 
-def check_part(api, client, part, report, cache):
+def check_coverage(api, client, sim, count, maximum, report, cache):
+    run = api_run(api, client, sim)
+    peers = [api_run(api, c, sim) for c in api["clients"]]
+    actual = max(result_doc(r, cache)[2][1] for r in peers if r and r["release"] == run["release"])
+    report.check(actual == maximum and count * 10 < actual * 9, f"{client} {sim} ran fewer tests",
+                 f"digest {count} of {maximum}, largest Hive result {actual}")
+
+
+def check_part(api, client, part, report, cache, fewer=False):
     if (m := PART_COUNT.match(part)):
-        check_count(api, client, m.group(3), int(m.group(2)), None, report, cache, html.unescape(m.group(1)))
+        url, fails, sim, old, count, maximum = m.groups()
+        run = api_run(api, client, sim)
+        if fails == "unknown result":
+            report.check(bool(run) and not digest.known_result(run), f"{client} {sim}", "unknown result")
+        else:
+            check_count(api, client, sim, int(fails), int(count) if count else None, report, cache, html.unescape(url), old)
+        if fewer:
+            if run and count:
+                check_coverage(api, client, sim, int(count), int(maximum), report, cache)
+            else:
+                report.check(False, "coverage", part)
     elif (m := PART_ZERO.match(part)):
         check_count(api, client, m.group(1), 0, None, report, cache)
     elif (m := PART_MISSING.match(part)):
@@ -176,6 +196,9 @@ def check_clients(text, api, report, cache):
             client = LABELS[m.group(1)]
             for part in m.group(2).split(" · "):
                 check_part(api, client, part, report, cache)
+        elif (m := FEWER.match(line)) and m[1] in LABELS:
+            for part in m[2].split(" · "):
+                check_part(api, LABELS[m[1]], part, report, cache, fewer=True)
         elif (m := GROUPS.match(line)) and client:
             check_groups(api, client, m.group(1), m.group(2).split(" · "), report, cache)
         elif (m := CLEAN_LINE.match(line)):
@@ -189,7 +212,7 @@ def check_clients(text, api, report, cache):
 def check_result_changes(text, api, report, cache):
     for line in text.splitlines():
         if (m := RESULT_CHANGE.match(line)) and m.group(1) in LABELS and (m.group(3) or m.group(4)):
-            check_count(api, LABELS[m.group(1)], m.group(2), int(m.group(3) or m.group(4)), None, report, cache)
+            check_run_result(api, LABELS[m.group(1)], m.group(2), int(m.group(3) or m.group(4)), report, cache)
 
 
 def check_images(text, api, report, cache):
@@ -242,6 +265,12 @@ def check_devnet_links(text, api, report):
         report.check(url in notes, "test release tracker", f"{url}: in the {newest} release notes: {url in notes}")
 
 
+def check_run_result(api, client, sim, fails, report, cache):
+    run = api_run(api, client, sim)
+    old = release_short(run["release"]) if run and run.get("release") else None
+    check_count(api, client, sim, fails, None, report, cache, old=old)
+
+
 def check_notification(note, api, report, cache):
     m = NOTIFICATION.match(note)
     if m is None:
@@ -260,7 +289,7 @@ def check_notification_part(part, api, report, cache):
         for item in part.removeprefix("failing: ").split(", "):
             c = NOTE_CLIENT.match(item)
             if c and c.group(1) in LABELS:
-                check_count(api, LABELS[c.group(1)], c.group(3), int(c.group(2)), None, report, cache)
+                check_run_result(api, LABELS[c.group(1)], c.group(3), int(c.group(2)), report, cache)
             else:
                 report.check(False, "notification client", f"unrecognised {item!r}")
     elif part == "all clients clean":
