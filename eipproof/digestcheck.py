@@ -83,10 +83,20 @@ def status_of(url):
         return type(e).__name__
 
 
+@functools.lru_cache(maxsize=None)
+def page_ids(url):
+    request = urllib.request.Request(url, headers=sources.UA)
+    with urllib.request.urlopen(request, timeout=60) as r:
+        return frozenset(re.findall(r'\bid="([^"]+)"', r.read().decode("utf-8", "replace")))
+
+
 def check_links(text, report):
     for url in sorted({html.unescape(u) for u, _ in LINK.findall(text)}):
         code = status_of(url)
         report.check(code == 200, "link", f"{code} {url}")
+        page, _, anchor = url.partition("#")
+        if code == 200 and anchor and page.startswith(config.SITE_ROOT + "/"):
+            report.check(anchor in page_ids(page), "anchor", f"#{anchor} on {page}")
 
 
 def result_file(run):

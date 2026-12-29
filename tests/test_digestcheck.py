@@ -265,3 +265,17 @@ def test_header_release_is_named_only_when_no_shown_run_is_older(capsys):
         report = digestcheck.Report()
         digestcheck.check_clients(text, api, report, {})
         assert report.failures == expected
+
+
+def test_a_site_link_with_an_anchor_needs_that_id_on_the_page(monkeypatch, capsys):
+    monkeypatch.setattr(digestcheck, "status_of", lambda url: 200)
+    pages = {"https://nethermindeth.github.io/eipproof/client-reth.html": frozenset({"next", "reproduce"}),
+             "https://nethermindeth.github.io/eipproof/client-besu.html": frozenset({"next"})}
+    monkeypatch.setattr(digestcheck, "page_ids", pages.__getitem__)
+    report = digestcheck.Report()
+    digestcheck.check_links(f"{REPRODUCE} <https://nethermindeth.github.io/eipproof/client-besu.html#reproduce|reproduce> "
+                            "<https://github.com/ethereum/EIPs/pull/1#issuecomment-2|comment>", report)
+    out = capsys.readouterr().out
+    assert "ok   anchor: #reproduce on https://nethermindeth.github.io/eipproof/client-reth.html" in out
+    assert "FAIL anchor: #reproduce on https://nethermindeth.github.io/eipproof/client-besu.html" in out
+    assert report.failures == 1
