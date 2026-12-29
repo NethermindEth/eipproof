@@ -471,9 +471,11 @@ def permalink(taken_at):
 
 
 def content_key(snap):
-    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems", "source_checks_skipped", "simulator_runs", "release_notes", "stage_moves")}
+    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems", "source_checks_skipped", "simulator_runs", "release_notes", "stage_moves", "release_published")}
     if snap.get("eips"):
         out["eips"] = {eip: {k: v for k, v in info.items() if k != "stage_commit"} for eip, info in snap["eips"].items()}
+    if snap.get("releases"):
+        out["releases"] = [{k: v for k, v in r.items() if k != "published"} for r in snap["releases"]]
     if snap.get("divergence"):
         out["divergence"] = diverge.content(snap["divergence"])
     return out

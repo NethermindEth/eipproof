@@ -118,6 +118,18 @@ def test_content_key_ignores_release_notes_and_stage_commits():
     assert build.content_key(moved) != build.content_key(snap)
 
 
+def test_content_key_ignores_release_publish_dates():
+    snap = build.load_snapshot(SNAP)
+    rel = {"tag": RELEASE, "commit": "c1", "date": "2026-12-01T00:00:00Z", "url": build.release_url(RELEASE)}
+    dated = {**snap, "release_published": "2026-12-02T00:00:00Z", "releases": [{**rel, "published": "2026-12-02T00:00:00Z"}]}
+    nulled = {**snap, "release_published": None, "releases": [{**rel, "published": None}]}
+    bare = {k: v for k, v in snap.items() if k not in ("release_published", "releases")}
+    assert build.content_key(dated) == build.content_key(nulled) == build.content_key({**bare, "releases": [rel]})
+    assert "releases" not in build.content_key(bare)
+    assert dated["releases"][0]["published"] == "2026-12-02T00:00:00Z" and "release_published" in dated
+    tagged = {**dated, "releases": dated["releases"] + [{**rel, "tag": "tests-hegota-devnet@v1.0.1", "published": None}]}
+    assert build.content_key(tagged) != build.content_key(dated)
+
 def test_stage_history_publishes_all_moves_in_one_read(monkeypatch):
     before = """### EIPs Scheduled for Inclusion
 * [EIP-7805](./eip-7805.md): Fork-choice enforced Inclusion Lists (FOCIL)
