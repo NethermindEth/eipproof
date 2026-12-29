@@ -603,16 +603,16 @@ def old_release_runs(docs):
     docs["client/nethermind.json"]["runs"][2] = hive_run("rlp", 0, 38733, release="tests-hegota-devnet@v0.1.0")
 
 
-def test_quiet_week_ignores_a_run_that_moved_to_an_old_release(tmp_path):
+def test_old_run_prevents_quiet_week(tmp_path):
     text = run_digest(live(tmp_path, old_release_runs), last_week(live(tmp_path / "prev")))[1]
-    assert text.splitlines()[1] == "No changes since 2026-12-21."
+    assert "No changes" not in text and "|0 rlp (v0.1.0)>" in text
 
 
 def test_client_on_an_old_release_gets_no_pass_claim(tmp_path):
     text = run_digest(live(tmp_path, old_release_runs), None, digest.NO_STATE)[1]
     golden("digest-old-release.golden.txt", text)
     lines = text.splitlines()
-    assert "*<https://nethermindeth.github.io/eipproof/client-nethermind.html|Nethermind>*: 0 engine · 0 enginex · rlp on v0.1.0 · 0 wirex" in lines
+    assert any("|Nethermind>*: 0 engine · 0 enginex · " in line and "|0 rlp (v0.1.0)> · 0 wirex" in line for line in lines)
     assert any(line.endswith(": ethrex") and line.startswith("*0 failed*") for line in lines)
 
 
@@ -1096,3 +1096,51 @@ def test_scope_history_includes_untracked_reverted_moves_once_per_commit(tmp_pat
     for previous in (None, prev):
         text = run_digest(api, previous)[1]
         assert "stage moves could not be read" in text and "no changes" not in text.lower()
+
+
+def test_old_failures_are_reported_for_a_second_week(tmp_path):
+    api = live(tmp_path)
+    api["eips"]["newest_release"] = "tests-hegota-devnet@v1.0.1"
+    found = post_of(api, last_week(api))
+    assert "|53 engine (v1.0.0)>" in found["preview"] and "Failing clients: none" not in found["preview"]
+    assert "Besu 53 engine" in found["payload"]["text"] and "older release" in found["payload"]["text"]
+    assert "*0 failed*" not in found["preview"]
+
+
+@pytest.mark.parametrize("keep", [0, 1])
+def test_disappearing_runs_are_worse_and_stay_named(tmp_path, keep):
+    api = live(tmp_path)
+    prev = last_week(api)
+    doc = api["clients"]["besu"]
+    doc["runs"], doc["simulators"] = doc["runs"][:keep], doc["simulators"][:keep]
+    worse = digest.result_changes(prev, digest.state(api))["worse"]
+    assert len(worse) == 4 - keep and "• Besu wirex: run missing" in worse
+    for previous in (prev, last_week(api)):
+        text = run_digest(api, previous)[1]
+        assert "|Besu>*:" in text and "no wirex run" in text and "No changes" not in text
+
+
+@pytest.mark.parametrize("field", ["fails", "ntests"])
+def test_unknown_counts_do_not_pass_or_break_comparisons(tmp_path, field):
+    api = live(tmp_path)
+    prev = last_week(api)
+    api["clients"]["ethrex"]["runs"][0][field] = None
+    for previous in (prev, last_week(api)):
+        text = run_digest(api, previous)[1]
+        assert "unknown result engine" in text and "None" not in text and "No changes" not in text
+        assert not any("ethrex" in line for line in text.splitlines() if line.startswith("*0 failed*"))
+
+
+def test_fewer_tests_compares_same_simulator_and_release_only(tmp_path):
+    api = live(tmp_path)
+    run = api["clients"]["nethermind"]["runs"][-1]
+    run["ntests"] = 41279
+    text = run_digest(api, last_week(api))[1]
+    assert "Nethermind ran fewer tests: " in text and "|0 wirex (41279 of 82558 tests)>" in text
+    assert "wirex: ethrex\n" in text and "No changes" not in text
+    run["release"] = "tests-hegota-devnet@v0.1.0"
+    assert not digest.fewer_tests(api, run)
+    run.update(release=RELEASE, ntests=74203)
+    assert digest.fewer_tests(api, run) == 82558
+    run["ntests"] = 74303
+    assert not digest.fewer_tests(api, run)

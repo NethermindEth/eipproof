@@ -197,8 +197,7 @@ def runs_of(api, client):
 
 
 def simulators_of(api, client):
-    sims = api["clients"][client].get("simulators")
-    return sims if isinstance(sims, list) else []
+    return config.SIMULATORS
 
 
 def run_result(run):
@@ -243,12 +242,16 @@ def run_on_newest(run, newest):
     return run.get("release") == newest
 
 
-def failing(run, newest):
-    return run_on_newest(run, newest) and run.get("complete") and (run.get("fails") or 0) > 0
+def known_result(run):
+    return run.get("complete") and run.get("fails") is not None and run.get("ntests") is not None
+
+
+def failing(run):
+    return run.get("complete") and (run.get("fails") or 0) > 0
 
 
 def clean(run, newest):
-    return run_on_newest(run, newest) and run.get("complete") and run.get("fails") == 0
+    return run_on_newest(run, newest) and known_result(run) and run.get("fails") == 0
 
 
 def client_runs(api, client):
@@ -257,19 +260,33 @@ def client_runs(api, client):
 
 
 def has_runs(api, client):
-    return runs_of(api, client) is not None and bool(simulators_of(api, client))
+    return runs_of(api, client) is not None
 
 
-def client_failing(api, client, newest):
-    return has_runs(api, client) and any(run and failing(run, newest) for _, run in client_runs(api, client))
+def client_failing(api, client):
+    return has_runs(api, client) and any(run and failing(run) for _, run in client_runs(api, client))
+
+
+def fewer_tests(api, run):
+    if not run or not run.get("complete") or run.get("ntests") is None:
+        return None
+    maximum = max((r.get("ntests") or 0 for c in config.CLIENTS for r in runs_of(api, c) or []
+                   if r["simulator"] == run["simulator"] and r.get("release") == run.get("release")), default=0)
+    return maximum if run["ntests"] * 10 < maximum * 9 else None
+
+
+def full_results(api):
+    newest = api["eips"]["newest_release"]
+    return all(run and known_result(run) and run_on_newest(run, newest) and not fewer_tests(api, run)
+               for client in config.CLIENTS for _, run in client_runs(api, client))
 
 
 def client_clean(api, client, newest):
-    return has_runs(api, client) and all(run and clean(run, newest) for _, run in client_runs(api, client))
+    return has_runs(api, client) and all(run and clean(run, newest) and not fewer_tests(api, run) for _, run in client_runs(api, client))
 
 
-def primary_run(api, client, newest):
-    runs = [run for _, run in client_runs(api, client) if run and failing(run, newest)]
+def primary_run(api, client):
+    runs = [run for _, run in client_runs(api, client) if run and failing(run)]
     grouped = [run for run in runs if run.get("failure_groups")]
     return (grouped or runs or [None])[0]
 
@@ -278,22 +295,30 @@ def run_link(run):
     return run["url"].split("&suitename=", 1)[0]
 
 
-def run_part(sim, run, newest):
+def run_part(sim, run, newest, maximum=None):
     name = sim_name(sim)
     if run is None:
         return f"no {name} run"
     if not run.get("complete"):
         return f"no complete {name} run"
-    if not run_on_newest(run, newest):
-        return f'{name} on {escape(release_short(run.get("release") or "an unknown release"))}'
-    if run.get("fails") == 0:
-        return f"0 {name}"
-    return link(run_link(run), f'{run["fails"]} {name}')
+    old = not run_on_newest(run, newest)
+    count = run["fails"] if known_result(run) else "unknown result"
+    text = f"{count} {name}"
+    if old:
+        text += f' ({release_short(run.get("release") or "unknown release")})'
+    if maximum:
+        text += f' ({run["ntests"]} of {maximum} tests)'
+    return link(run_link(run), text) if count or old or maximum else text
+
+
+def coverage_line(api, client, newest):
+    parts = [run_part(sim, run, newest, maximum) for sim, run in client_runs(api, client) if (maximum := fewer_tests(api, run))]
+    return [f'{label(client)} ran fewer tests: {" · ".join(parts)}'] if parts else []
 
 
 def client_line(api, client, newest, reproduce=True):
     parts = [run_part(sim, run, newest) for sim, run in client_runs(api, client)]
-    if reproduce and client_failing(api, client, newest) and has_command(api, client):
+    if reproduce and client_failing(api, client) and has_command(api, client):
         parts.append(link(client_page(client) + "#reproduce", "reproduce"))
     return f'*{link(client_page(client), label(client))}*: {" · ".join(parts)}'
 
@@ -330,9 +355,14 @@ def client_lines(api, group_limit=MAX_GROUPS, reproduce=True):
     with_runs = [c for c in config.CLIENTS if has_runs(api, c)]
     head = kept([f"*Failed tests*, newest hive run of each simulator, on {escape(release_short(newest))}:"] if with_runs else [])
     failing_first = sorted((c for c in with_runs if not client_clean(api, c, newest)),
-                           key=lambda c: not client_failing(api, c, newest))
-    sections = [(f"client {c}", kept([client_line(api, c, newest, reproduce)]) + loose(group_line(c, primary_run(api, c, newest), group_limit), "failure groups"))
-                for c in failing_first]
+                           key=lambda c: not client_failing(api, c))
+    sections = []
+    for c in failing_first:
+        lines = coverage_line(api, c, newest)
+        if not all(run and clean(run, newest) for _, run in client_runs(api, c)):
+            lines.insert(0, client_line(api, c, newest, reproduce))
+        groups = group_line(c, primary_run(api, c), group_limit)
+        sections.append((f"client {c}", kept(lines) + loose(groups, "failure groups")))
     sections.append(("clean", clean_lines(api, newest)))
     sections[0] = (sections[0][0], head + sections[0][1])
     return [line for name, pairs in sections for line in on(name, pairs)]
@@ -355,8 +385,7 @@ def on(topic, pairs):
 
 
 def failing_clients(api):
-    newest = api["eips"]["newest_release"]
-    return [c for c in config.CLIENTS if client_failing(api, c, newest)]
+    return [c for c in config.CLIENTS if client_failing(api, c)]
 
 
 def has_command(api, client):
@@ -526,11 +555,15 @@ def compared(prev_run, run):
 
 def result_change(client, sim, prev_run, run):
     name = f"{label(client)} {sim_name(sim)}"
-    if prev_run["complete"] and not run["complete"]:
+    if run is None:
+        return "worse", f"• {name}: run missing"
+    if known_result(prev_run) and run["complete"] and not known_result(run):
+        return "worse", f"• {name}: unknown result"
+    if known_result(prev_run) and not run["complete"]:
         return "worse", f'• {name}: no complete run (was {prev_run["fails"]} failed)'
-    if not prev_run["complete"] and run["complete"]:
+    if not known_result(prev_run) and known_result(run):
         return "better", f'• {name}: complete run again, {run["fails"]} failed'
-    if run["complete"] and run["fails"] != prev_run["fails"]:
+    if known_result(run) and run["fails"] != prev_run["fails"]:
         kind = "worse" if run["fails"] > prev_run["fails"] else "better"
         return kind, f'• {name}: {prev_run["fails"]} → {run["fails"]} failed'
     return None
@@ -541,8 +574,8 @@ def result_changes(prev, now):
     for c in config.CLIENTS:
         old, new = prev["results"].get(c) or {}, now["results"].get(c) or {}
         for sim in config.SIMULATORS:
-            if compared(old.get(sim), new.get(sim)):
-                change = result_change(c, sim, old[sim], new[sim])
+            if (sim in old and sim not in new) or compared(old.get(sim), new.get(sim)):
+                change = result_change(c, sim, old[sim], new.get(sim))
                 if change:
                     found[change[0]].append(change[1])
     return found
@@ -698,8 +731,10 @@ def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True
     reason = reason or (NO_STATE if prev is None else reset_reason(prev, state(api)))
     if reason:
         return kept([reset_line(reason)]), recent_lines(api, spec_limit, per_commit, release_links), False
-    lines = change_lines(api, prev, state(api), spec_limit=spec_limit, per_commit=per_commit)
-    return [], kept([since(prev) + ":"]) + lines, not lines
+    now = state(api)
+    lines = change_lines(api, prev, now, spec_limit=spec_limit, per_commit=per_commit)
+    quiet = not lines and full_results(api) and not source_problems(api) and all(prev[k] == now[k] for k in ("results", "pending", "behind", "stages"))
+    return [], kept([since(prev) + ":"]) + (lines or kept(["• See current results below."])), quiet
 
 
 def dropped_line(drops):
@@ -967,19 +1002,27 @@ def notification(api, kind, prev, now, reason=None):
     return " · ".join(parts)
 
 
-def first_failing(api, client, newest):
-    return next((sim, run) for sim, run in client_runs(api, client) if run and failing(run, newest))
+def first_failing(api, client):
+    return next((sim, run) for sim, run in client_runs(api, client) if run and failing(run))
 
 
 def clients_note(api):
     newest = api["eips"]["newest_release"]
     failing_now = failing_clients(api)
+    runs = [r for c in config.CLIENTS for _, r in client_runs(api, c) if r]
+    notes = []
     if failing_now:
-        counts = ((c, first_failing(api, c, newest)) for c in failing_now)
-        return "failing: " + ", ".join(f'{label(c)} {run["fails"]} {sim_name(sim)}' for c, (sim, run) in counts)
-    if all(client_clean(api, c, newest) for c in config.CLIENTS):
-        return "all clients clean"
-    return "no failures in complete runs, some runs missing"
+        counts = ((c, first_failing(api, c)) for c in failing_now)
+        notes.append("failing: " + ", ".join(f'{label(c)} {run["fails"]} {sim_name(sim)}' for c, (sim, run) in counts))
+    if any(r.get("release") and not run_on_newest(r, newest) for r in runs):
+        notes.append("some runs on an older release")
+    if any(fewer_tests(api, r) for r in runs):
+        notes.append("some clients ran fewer tests")
+    if any(r.get("complete") and not known_result(r) for r in runs):
+        notes.append("unknown results")
+    if notes:
+        return " · ".join(notes)
+    return "all clients clean" if full_results(api) else "no failures in complete runs, some runs missing"
 
 
 def clock():
