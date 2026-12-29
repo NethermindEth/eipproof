@@ -3,7 +3,9 @@ import http.client
 import json
 import os
 import re
+import sys
 import traceback
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -1019,8 +1021,14 @@ def digest(api, prev, now, reason=None):
     return kind, lines_text(texts_of(text_lines)), new_state
 
 
-def post(api, prev, now, reason=None):
+def post(api, prev, now, reason=None, check_release=False):
     try:
+        if isinstance(api, str):
+            api = load(api)
+        if check_release and not unavailable_reason(api, now):
+            tag = api["eips"]["newest_release"]
+            if tag_missing(tag):
+                return failed_post(f"execution-specs release tag {tag} not found (HTTP 404)")
         return compose_post(api, prev, now, reason)
     except Exception:
         traceback.print_exc()
@@ -1098,9 +1106,21 @@ def write_json(path, doc):
         f.write("\n")
 
 
+def tag_missing(tag):
+    url = f"https://api.github.com/repos/{config.EELS_REPO}/git/ref/tags/{quote(tag, safe='')}"
+    try:
+        with urllib.request.urlopen(url, timeout=15):
+            return False
+    except (OSError, http.client.HTTPException) as exc:
+        if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:
+            return True
+        print(f"::warning title=release tag::could not verify execution-specs tag ({type(exc).__name__})", file=sys.stderr)
+        return False
+
+
 def main(args):
     prev, reason = saved_state(args.prev) if args.prev else (None, NO_STATE)
-    found = post(load(args.api), prev, clock(), reason)
+    found = post(args.api, prev, clock(), reason, args.check_release)
     print(found["preview"], end="")
     if args.mode_out:
         with open(args.mode_out, "w") as f:

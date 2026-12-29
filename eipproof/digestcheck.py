@@ -556,9 +556,12 @@ def main(argv=None):
     p.add_argument("digest", help="Slack payload written by eipproof.cli digest --payload-out, or the text it prints")
     p.add_argument("--api", required=True, help="the site API the digest was made from, URL or directory")
     p.add_argument("--prev", help="saved state for the exact start of a weekly comparison")
+    p.add_argument("--allow-unavailable", action="store_true", help="accept a no-current-data notice")
     args = p.parse_args(argv)
     text, payload = read_digest(args.digest)
     api, report, cache = digest.load(args.api), Report(), {}
+    if " weekly · no current data" in text.splitlines()[0] or " weekly* · no current data" in text.splitlines()[0]:
+        report.check(args.allow_unavailable, "availability", "no current data")
     if payload is not None:
         check_payload(payload, report)
         check_notification(payload["text"], api, report, cache)

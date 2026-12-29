@@ -1198,3 +1198,21 @@ def test_unsafe_failure_labels_and_urls_never_become_slack_syntax(tmp_path):
     assert "<!channel>" not in json.dumps(found) and "EIP-&lt;!channel&gt; `aʼb`" in found["preview"]
     api["status"]["source_problems"] = [{"source": "hive", "url": "https://x.example/a>b|<!here>", "problem": "failed"}]
     assert "<!here>" not in json.dumps(digest.post(api, None, NOW_LIVE))
+
+
+@pytest.mark.parametrize("code", [404, 403, 500, None])
+def test_release_tag_preflight_only_blocks_definite_404(tmp_path, monkeypatch, capsys, code):
+    def lookup(url, timeout):
+        assert url.endswith("/ethereum/execution-specs/git/ref/tags/tests-hegota-devnet%40v1.0.1")
+        if code:
+            raise digest.urllib.error.HTTPError(url, code, "error", None, None)
+        raise TimeoutError()
+    api = live(tmp_path)
+    api["eips"]["newest_release"] = "tests-hegota-devnet@v1.0.1"
+    monkeypatch.setattr(digest.urllib.request, "urlopen", lookup)
+    found = digest.post(api, last_week(api), NOW_LIVE, check_release=True)
+    if code == 404:
+        assert found["kind"] == "unavailable" and found["state"] is None
+        assert "tests-hegota-devnet@v1.0.1 not found (HTTP 404)" in found["preview"]
+    else:
+        assert found["kind"] == "normal" and "::warning" in capsys.readouterr().err

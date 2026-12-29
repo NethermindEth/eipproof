@@ -229,3 +229,12 @@ def test_checker_finds_missing_decline_even_without_a_tracked_row(monkeypatch, c
     report = digestcheck.Report()
     digestcheck.check_weekly_moves(prefix + "EIP-7805 Scheduled → Declined; EIP-8365 Proposed → Scheduled", SNAP_API, report, None)
     assert not report.failures
+
+
+def test_unavailable_notice_requires_explicit_opt_in(tmp_path, monkeypatch):
+    payload = tmp_path / "payload.json"
+    digest.write_json(payload, digest.failed_post("digest could not be built from the site data")["payload"])
+    monkeypatch.setattr(digestcheck, "status_of", lambda url: 200)
+    args = [str(payload), "--api", str(tmp_path)]
+    assert digestcheck.main(args) == 1
+    assert digestcheck.main(args + ["--allow-unavailable"]) == 0

@@ -113,3 +113,26 @@ def test_workflow_posts_through_the_script_without_retries():
     build = next(step["run"] for step in steps if "eipproof.cli digest" in step.get("run", ""))
     assert '--payload-out "$RUNNER_TEMP/payload.json" --fallback-out "$RUNNER_TEMP/fallback.json"' in build
     assert 'cat "$RUNNER_TEMP/payload.json"' in build and 'cat "$RUNNER_TEMP/digest.txt"' in build
+
+
+def workflow_steps():
+    import yaml
+    workflow = os.path.join(os.path.dirname(SCRIPT), "..", "workflows", "hegota-digest.yml")
+    return yaml.safe_load(open(workflow))["jobs"]["digest"]["steps"]
+
+
+def test_failed_verification_is_deferred_until_after_post_even_in_dry_run(tmp_path):
+    steps = workflow_steps()
+    check = next(s for s in steps if s.get("id") == "verify")
+    assert any("cli digest --check-release" in s.get("run", "") for s in steps[:steps.index(check)])
+    assert steps.index(check) < next(i for i, s in enumerate(steps) if s.get("id") == "post")
+    assert 'timeout 5m .venv/bin/python -m eipproof.digestcheck "$RUNNER_TEMP/payload.json"' in check["run"]
+    assert "if" not in check and "if" not in steps[-1]
+    env = dict(RUNNER_TEMP=str(tmp_path), GITHUB_OUTPUT=str(tmp_path / "output"), GITHUB_STEP_SUMMARY=str(tmp_path / "summary"))
+    subprocess.run(["bash", "-ec", "timeout() { return 124; }\n" + check["run"]], env=env, check=True)
+    assert (tmp_path / "output").read_text() == "result=124\n"
+    assert steps[-1]["env"]["CHECK_RESULT"] == "${{ steps.verify.outputs.result }}"
+    for result, mode in [("124", "normal"), ("0", "unavailable"), ("0", "normal")]:
+        (tmp_path / "mode.txt").write_text(mode)
+        rc = subprocess.run(["bash", "-ec", steps[-1]["run"]], env={**env, "CHECK_RESULT": result}).returncode
+        assert rc == (result != "0" or mode != "normal")
