@@ -650,14 +650,14 @@ def spec_changes(api, prev, now, limit=MAX_SPEC_COMMITS):
     return lines
 
 
-def worse_lines(lines, compact):
+def compact_results(lines, compact, change_label="more failures"):
     if not lines or not compact:
         return lines
     groups = {}
     for line in lines:
         name, result = line.split(": ", 1)
         client, simulator = name.rsplit(" ", 1)
-        change = result.split(" (", 1)[0] if "→" not in result else "more failures"
+        change = result.split(" (", 1)[0] if "→" not in result else change_label
         groups.setdefault((client if compact == 1 else "", change), []).append(simulator)
     if compact == 2:
         return [f'• {len(sims)} runs: {change}' for (_, change), sims in groups.items()]
@@ -668,7 +668,8 @@ def change_lines(api, prev, now, with_tests=True, spec_limit=MAX_SPEC_COMMITS, p
     if not with_tests:
         return kept(stage_changes(api, prev, now))
     found = result_changes(prev, now) if not hive_warning(api) else {"worse": [], "better": [], "coverage": []}
-    return (kept(release_change(prev, now) + stage_changes(api, prev, now, per_commit) + worse_lines(found["worse"], compact) + found["coverage"])
+    results = compact_results(found["worse"], compact) + compact_results(found["coverage"], compact, "test count changed")
+    return (kept(release_change(prev, now) + stage_changes(api, prev, now, per_commit) + results)
             + loose(found["better"], "better results") + loose(spec_changes(api, prev, now, spec_limit), "spec commits"))
 
 
@@ -825,7 +826,8 @@ def body(api, prev, reason, level):
 
 
 def compose(api, prev, spec_prs_failure, reason, fit, levels):
-    if what_changed(api, prev, reason)[2]:
+    note, changes, unchanged = what_changed(api, prev, reason)
+    if unchanged:
         quiet = quiet_lines(api, prev)
         if fit(quiet):
             return quiet
@@ -840,16 +842,18 @@ def compose(api, prev, spec_prs_failure, reason, fit, levels):
         lines = trimmed(detail(api, prev, reason, levels, compact), last, fit, drops)
         if fit(lines):
             return lines
-    return protected_summary(lines, fit)
+    period = f"in the last {WINDOW_DAYS} days" if note else f'since {day(prev["snapshot"])}'
+    return protected_summary(lines, fit, period, len(changes) - 1)
 
 
-def protected_summary(lines, fit):
+def protected_summary(lines, fit, period, count):
     essential = [row for row in lines if row[2] in ("title", "changes", "warning") or row[2].startswith("client ")]
     summary = on("notes", kept([link(config.SITE_ROOT + "/", "See the site for other details.")]))
     if fit(essential + summary):
         return essential + summary
     clients = [row for row in essential if row[2] != "changes"]
-    summary = on("notes", kept([link(config.SITE_ROOT + "/", "See the site for changes and other details.")]))
+    omitted = f'_Changes {period} left out to fit Slack ({plural(count, "line")})._'
+    summary = on("notes", kept([omitted]))
     if fit(clients + summary):
         return clients + summary
     raise ValueError("protected changes exceed the Slack message limit")

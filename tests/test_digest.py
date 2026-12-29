@@ -1311,7 +1311,7 @@ def test_changed_test_counts_are_not_improvements_or_regressions(tmp_path):
 def test_compact_changes_distinguish_missing_runs_from_more_failures():
     lines = ["• Geth engine: 0 → 2 failed", "• Geth wirex: run missing"]
     for level in (1, 2):
-        more, missing = digest.worse_lines(lines, level)
+        more, missing = digest.compact_results(lines, level)
         assert "more failures" in more and "run missing" in missing
 
 
@@ -1384,3 +1384,29 @@ def test_hive_warning_defers_result_changes_until_fresh_runs(tmp_path, stale, fr
         assert "*Since 2027-01-04* (client results since 2026-12-28):" in text
         assert ("• Besu engine: 53 → 20 failed" in text) == (fresh == 20)
         assert "60 → 53" not in text
+
+
+def test_busy_coverage_week_compacts_by_client_then_run_count(tmp_path, monkeypatch):
+    api = live(tmp_path)
+    prev = last_week(api)
+    for run in digest.configured_runs(api):
+        run["ntests"] *= 2
+    for limit, expected in [(1300, "• Besu test count changed: engine, enginex, rlp, wirex"), (1000, "• 20 runs: test count changed")]:
+        monkeypatch.setattr(digest, "MAX_VISIBLE", limit)
+        found = digest.post(api, prev, NOW_LIVE)
+        for text in (found["preview"], found["fallback"]["text"]):
+            assert expected in text and "more failures" not in text
+            assert len(digest.visible(text)) <= limit
+
+
+def test_omitted_changes_count_the_original_lines(tmp_path):
+    api = live(tmp_path)
+    prev = last_week(api)
+    for run in digest.configured_runs(api):
+        run["ntests"] *= 2
+    move = api["eips"]["stage_moves"][0]
+    api["eips"]["stage_moves"] = [{**move, "date": SNAP_LIVE, "commit": f"{i:040x}"} for i in range(40)]
+    found = digest.post(api, prev, NOW_LIVE)
+    for text in (found["preview"], found["fallback"]["text"]):
+        assert "_Changes since 2026-12-21 left out to fit Slack (60 lines)._" in text
+        assert "*Failed tests*" in text and "*Since" not in text

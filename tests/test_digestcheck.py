@@ -147,6 +147,7 @@ def test_dated_section_compares_with_primary_sources_and_rejects_unknown_lines(m
 def test_new_line_types_are_recognised_and_a_stray_number_is_not():
     report = digestcheck.Report()
     lines = ["*Last 28 days*:", "• 2026-12-26 EIP-8483 spec: <https://github.com/ethereum/EIPs/commit/7107043e22|Update EIP-8483: x>",
+             "• 20 runs: test count changed", "_Changes since 2026-12-21 left out to fit Slack (60 lines)._",
              "• EIP-8565 dropped from the fork by EIP-8081, 2026-12-13", "• Test releases tests-hegota-devnet: v1.0.0 2026-12-21",
              "*Scheduled*: EIP-8141 · <https://x|19 Considered>", "• Stage commits: <https://github.com/ethereum/EIPs/commits/master/EIPS/eip-8081.md|EIP-8081 log>"]
     digestcheck.check_unrecognised("\n".join(lines) + "\n*Scheduled*: EIP-8141 and 3 more\n", report)

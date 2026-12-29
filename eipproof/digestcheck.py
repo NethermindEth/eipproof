@@ -58,8 +58,8 @@ RECENT_SPEC = re.compile(r"^• (\d{4}-\d\d-\d\d) EIP-(\d+) spec: <https://githu
 MORE_SPEC = re.compile(r"^• <[^|]+\|(\d+) more spec commits?>$")
 SCOPE = re.compile(r"^\*Scheduled\*: (none|(?:EIP-\d+, )*EIP-\d+) · <[^|]+\|(\d+) Considered>$")
 SAVED_STATE = [re.compile(p) for p in (r"^\*Since \d{4}-\d\d-\d\d\*(?: \(client results since \d{4}-\d\d-\d\d\))?:$", r"^No changes since \d{4}-\d\d-\d\d\.$",
-                                         r"^• <[^|]+\|\d+ more spec commits?>$", r"^• \d+ runs: (?:run missing|unknown result|no complete run|more failures)$", r"^_Comparison reset: .+\._$")]
-TEXT_ONLY = [re.compile(p) for p in (r"^_Left out to fit Slack: .+\._$", r"^(?:\*Devnet\*: )?<https://notes\.ethereum\.org/@ethpandaops/[^|]+\|\S+ spec>",
+                                         r"^• <[^|]+\|\d+ more spec commits?>$", r"^• \d+ runs: (?:run missing|unknown result|no complete run|more failures|test count changed)$", r"^_Comparison reset: .+\._$")]
+TEXT_ONLY = [re.compile(p) for p in (r"^_Left out to fit Slack: .+\._$", r"^_Changes .+ left out to fit Slack \(\d+ lines?\)\._$", r"^(?:\*Devnet\*: )?<https://notes\.ethereum\.org/@ethpandaops/[^|]+\|\S+ spec>",
                                        r"^<https://github\.com/ethereum/execution-specs/issues/\d+\|test release tracker>$",
                                        r"^• <[^|]+\|[A-Za-z][\w-]*>: (?!\d).+$", r"^:warning: .+$",
                                        r"^• Stage commits: <https://github\.com/ethereum/EIPs/commits/master/EIPS/eip-\d+\.md\|EIP-\d+ log>$")]
