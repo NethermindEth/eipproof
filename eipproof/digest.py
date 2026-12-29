@@ -34,6 +34,7 @@ DEVNET_TAG = re.compile(r"^(.+?-devnet-\d+)")
 NO_STATE = "no saved state from an earlier post"
 OLD_FORMAT = "the saved state is from an older digest format"
 FIRST_POST = "_First post in this format: client results are compared from the next post._"
+NO_RESULT_BASELINE = "_Client results are compared from the next post._"
 MAX_SECTION = 3000
 MAX_HEADER = 150
 MAX_BLOCKS = 50
@@ -794,6 +795,8 @@ def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True
     now = state(api)
     lines = change_lines(api, prev, now, spec_limit=spec_limit, per_commit=per_commit, compact=compact)
     lines += release_warning(api)
+    if not prev["results"] and not hive_warning(api):
+        lines += kept([NO_RESULT_BASELINE])
     heading = since(prev)
     if prev.get("results_snapshot") and not hive_warning(api):
         heading += f' (client results since {day(prev["results_snapshot"])})'

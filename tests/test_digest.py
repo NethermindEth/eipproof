@@ -1427,8 +1427,11 @@ def test_old_format_and_hive_warning_start_without_a_result_baseline(tmp_path):
     recovered = digest.post(api, digest.read_state(path), now)
     assert "*Since 2027-01-04*:" in recovered["preview"] and "Last 28 days" not in recovered["preview"]
     assert "• Besu engine:" not in recovered["preview"] and recovered["state"] == digest.state(api)
+    for text in (recovered["preview"], recovered["fallback"]["text"]):
+        assert digest.NO_RESULT_BASELINE in text and "See current results below" not in text
     now = advance_week(api, 20, 1)
-    assert "• Besu engine: 53 → 20 failed" in digest.post(api, recovered["state"], now)["preview"]
+    compared = digest.post(api, recovered["state"], now)["preview"]
+    assert "• Besu engine: 53 → 20 failed" in compared and digest.NO_RESULT_BASELINE not in compared
 
 
 @pytest.mark.parametrize("limit, missing", [(1350, "Geth/Reth"), (1420, "Geth")])
