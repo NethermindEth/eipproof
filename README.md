@@ -22,7 +22,7 @@ GitHub repo traffic, includes maintainers; not site visits. Recorded once a day 
 - Open spec PRs are shown as an overlay only. They are not spec yet.
 - A cell that is not proven becomes an item in the work queue (`queue.html`).
 
-The matrix reads `eels/consume-engine` only. `api/client/<client>.json` also lists, under `runs`, the newest hive run of the client in each simulator of `config.SIMULATORS` (engine, enginex, rlp, wirex): the release from the run's sim log, failed and total from the hive listing, and `complete` (tests ran and the run did not time out). The run the matrix uses also has its image and `failure_groups`, the failed tests counted by EIP and test function. `api/eips.json` gives each EIP the commit of the fork's meta EIP (EIP-8081 for Bogotá, EIP-7773 for Glamsterdam) that last moved its stage (`stage_commit`) and the subjects of the spec commits that tests lack (`spec_commits`). `api/releases.json` `notes` has the devnet and tracker named in the newest release's notes, each link only if it answered at build time.
+The matrix reads `eels/consume-engine` only. `api/client/<client>.json` also lists, under `runs`, the newest hive run of the client in each simulator of `config.SIMULATORS` (engine, enginex, rlp, wirex): the release from the run's sim log, failed and total from the hive listing, and `complete` (tests ran and the run did not time out). The run the matrix uses also has its image and `failure_groups`, the failed tests counted by EIP and test function. When the hive result JSON records the command of the run (`runMetadata.hiveCommand` and `clientConfig`), that run also has `reproduce`: a hive command built from those recorded values, the release tag and a filter for the first failure group, shown on the client page. A real hive run checked this form of command for Geth only (`reproduce.CHECKED`); the page says so. The archive key leaves the recorded command out, so it alone does not add a snapshot. `api/eips.json` gives each EIP the commit of the fork's meta EIP (EIP-8081 for Bogotá, EIP-7773 for Glamsterdam) that last moved its stage (`stage_commit`) and the subjects of the spec commits that tests lack (`spec_commits`). `api/releases.json` `notes` has the devnet and tracker named in the newest release's notes, each link only if it answered at build time.
 
 ## Code and PRs (a hint, not a verdict)
 
@@ -70,6 +70,29 @@ When upstream renames a fork's release line, append the new prefix to that fork'
 - If the live build fails, the site is built from the committed snapshot. Every page then shows "data from snapshot <date>", `api/status.json` has `"source": "snapshot"`, and the run has a warning. After 3 failures in a row the run opens or updates the issue "pages: live build falls back to snapshot"; the next live build closes it.
 - After each deploy, `python -m eipproof.smoke <url> <sha>` checks the live pages and JSON, and fails the run if they are wrong.
 - Run `pages` by hand with `force_fallback` to test the snapshot path.
+
+## Weekly digest
+
+`hegota-digest` runs Mondays at 09:00 UTC and on manual dispatch. Set the repository secret `SLACK_WEBHOOK_URL` for the target channel. A `dry_run` needs no webhook: it writes the preview and payload to the job summary without posting or saving state.
+
+```bash
+make digest                       # published API, reset preview
+make digest PREV=file             # compare with a saved digest state
+make digest-local                 # site/api after make build
+make digest-check API=site/api PREV=file
+```
+
+The first post, an old state format, or a change of fork, Hive group or release line resets the comparison. A reset covers 28 days of test releases, fork decisions and spec commits not yet tested. Otherwise the baseline is the last delivered snapshot (`digest/bogota.json` on `data`). A missing branch or state file starts a first post. A failed state fetch is retried and stops delivery if it still fails. When current data is available, an equal or newer saved snapshot skips delivery and state updates with an `already-posted` notice. Previews (`--dry-run` and the Make targets) still work.
+
+`api/eips.json` includes 60 days of stage moves across all of EIP-8081, including untracked EIPs. If history is unavailable the post says so and weekly comparisons fall back to saved stages.
+
+Failures are compared on the same release. If test volume changes by more than 10% from the saved count, both totals are shown without classifying the change as better or worse. Missing runs stay distinct from increases in failures even in condensed summaries. Older results, missing runs and unknown counts stay visible. Each client line gives failures/total per simulator, flagging runs under 90% of the largest test count on the same simulator and release. Notifications name each failing client’s largest failure count and simulator. The short unchanged form still shows client lines and requires complete current results for every simulator.
+
+Hive run ages are measured from `end` to the API snapshot. Runs older than three days or of unknown age are marked and prevent the short form. No matching simulators, or no run known to be recent, produces a `partial` warning and defers result changes until runs are fresh. The next comparison names the snapshot of the retained results separately from the last post. Without a compatible baseline, a Hive warning alone saves the other data with empty results. The first fresh runs establish the result baseline, and that post says client results are compared from the next post. Other partial posts without a compatible baseline write no state.
+
+`eipproof.cli digest` prints the block preview. `--payload-out` and `--fallback-out` write Block Kit and plain text payloads. Both allow 1800 visible characters, plain text at most 3900 raw. Busy weeks shorten failure groups and spec detail, then summarize regressions and coverage changes by client or count. If the change list still cannot fit, the digest reports how many lines were omitted. The webhook retries once as text only after HTTP 400, 403, 404, 410 or 413. Other errors and timeouts fail without retry or state update.
+
+The workflow checks the execution-specs tag (`--check-release`): a 404 produces a no-data notice, a network error a warning. Before delivery `digestcheck` checks the payload, links and claims against Hive, EIPs and execution-specs, with a five-minute limit. It uses public data without a GitHub login or token, comparing against snapshot commits where available. Link checks make up to three attempts with backoff on network errors and HTTP 408, 429 or 5xx. Failed checks (exit 1) turn the job red after delivery, including in dry runs. Incomplete checks (exit 2) and timeouts (exit 124) give a warning. Unavailable data also fails the job and never advances state. For local checks of such a notice use `eipproof.digestcheck --allow-unavailable`.
 
 ## Check a client PR
 

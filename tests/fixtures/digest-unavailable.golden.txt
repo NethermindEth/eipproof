@@ -1,0 +1,3 @@
+*Hegotá weekly* · no current data
+:warning: site shows the 2026-12-28 23:04 UTC snapshot, live data failed; data is 9 hours old
+<https://nethermindeth.github.io/eipproof/|site> · <https://github.com/NethermindEth/eipproof/actions/workflows/pages.yml|pages workflow runs>

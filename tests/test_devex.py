@@ -46,3 +46,12 @@ def test_why_on_an_unknown_eip_names_the_tracked_ones(capsys):
         cli.main(["why", "9999", "nethermind"])
     assert "EIP-9999" in str(e.value)
     assert "8141" in str(e.value)
+
+
+def test_digest_targets_pass_optional_previous_state():
+    prev = 'PREV=last week.json'
+    for target, count in [("digest", 1), ("digest-local", 1), ("digest-check", 2)]:
+        def plan(*args):
+            return subprocess.check_output(["make", "-n", target, *args], cwd=ROOT, text=True)
+        assert plan(prev).count('--prev "last week.json"') == count
+        assert "--prev" not in plan("PREV=")

@@ -1,23 +1,23 @@
-*Hegotá weekly* · <https://nethermindeth.github.io/eipproof/|eipproof> · snapshot 2026-11-03 23:25 UTC · tests v2.0.0
-*EIPs*: 8 tracked: 1 Scheduled, 7 Considered; 8 with tests
-*Clients vs v2.0.0*:
-• Nethermind: 8 pass
-• Geth: 8 pass
-• Reth: 1 fails (<https://nethermindeth.github.io/eipproof/eip-8253.html|EIP-8253>) · 7 pass
-• ethrex: 8 pass
-• Besu: 8 on old tests
-*Old test release* (newest v2.0.0): Besu on v1.1.1 (8 EIPs)
-*Spec newer than tests*:
-• <https://github.com/ethereum/EIPs/compare/25ac2920ea3a958911e380498bb7c8fbca201542...9099f412d228ec80ec27b713df6da61993bf4702|EIP-7906>: 1 commit, newest 2026-10-27 (9099f412)
-• <https://github.com/ethereum/EIPs/compare/7372d10a457b29eceb02cd052345af165de1fb60...dc5d5fa688b7fe87b95a907fcc128b4fde2f4d2f|EIP-8141>: 1 commit, newest 2026-11-01 (dc5d5fa6)
-*Open spec PRs*: 21 (EIPs 21) · <https://nethermindeth.github.io/eipproof/changes.html|list>
-*Since last week* (2026-10-27):
-• newest tests v1.1.1 → v2.0.0
-• EIP-4758 added as Considered
-• EIP-8141 Considered → Scheduled
-• EIP-9999 dropped (was Considered)
-• Reth EIP-8253: pass → fails
-• Besu EIP-8141: pass → on old tests
-• EIP-8141 spec moved past tests
-• EIP-8298 tests caught up with spec
-• open spec PRs 22 → 21 (+2 opened, −3 merged or closed)
+*Hegotá weekly* · 2026-11-03 23:25 UTC
+Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-bogota-devnet%40v2.0.0|tests-bogota-devnet@v2.0.0>
+*Since 2026-10-27*:
+_Fork stage moves could not be read._
+• Stage added as Considered: EIP-4758
+• Stage Considered → Scheduled: EIP-8141
+• Stage dropped, was Considered: EIP-9999
+• EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/dc5d5fa688|Update EIP-8141: Transaction nonce check boundary>
+:warning: No Hive runs match the configured simulators.
+*Failed tests*, newest hive run of each simulator, on v2.0.0:
+*<https://nethermindeth.github.io/eipproof/client-nethermind.html|Nethermind>*: no engine run · no enginex run · no rlp run · no wirex run
+*<https://nethermindeth.github.io/eipproof/client-go-ethereum.html|Geth>*: no engine run · no enginex run · no rlp run · no wirex run
+*<https://nethermindeth.github.io/eipproof/client-reth.html|Reth>*: no engine run · no enginex run · no rlp run · no wirex run
+*<https://nethermindeth.github.io/eipproof/client-ethrex.html|ethrex>*: no engine run · no enginex run · no rlp run · no wirex run
+*<https://nethermindeth.github.io/eipproof/client-besu.html|Besu>*: no engine run · no enginex run · no rlp run · no wirex run
+*Tests behind spec*, commits for test authors to cover:
+• <https://github.com/ethereum/EIPs/compare/25ac2920ea3a958911e380498bb7c8fbca201542...9099f412d228ec80ec27b713df6da61993bf4702|EIP-7906>: 1 commit
+• <https://github.com/ethereum/EIPs/compare/7372d10a457b29eceb02cd052345af165de1fb60...dc5d5fa688b7fe87b95a907fcc128b4fde2f4d2f|EIP-8141>: 1 commit
+*Scheduled*: EIP-8141 · <https://nethermindeth.github.io/eipproof/|7 Considered>
+*Devnet*: images under test: bogota-devnet-2
+• Besu image: bogota-devnet-1
+EIP-8081 is Hegotá’s meta EIP.
+<https://nethermindeth.github.io/eipproof/|eipproof> · <https://nethermindeth.github.io/eipproof/changes.html|21 open spec PRs in ethereum/EIPs>

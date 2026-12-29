@@ -1,0 +1,8 @@
+Hegotá weekly · 2026-12-28
+No changes since 2026-12-21.
+*Failed tests*, newest hive run of each simulator, on v1.0.0:
+*<https://nethermindeth.github.io/eipproof/client-go-ethereum.html|Geth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-2.json|2/41628 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-2.json|2/41628 enginex> · 0/41579 rlp · 0/82558 wirex
+*<https://nethermindeth.github.io/eipproof/client-reth.html|Reth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-7.json|7/41628 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-7.json|7/41628 enginex> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=rlp-6.json|6/41579 rlp> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-439.json|439/82518 wirex>
+*<https://nethermindeth.github.io/eipproof/client-besu.html|Besu>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-53.json|53/41628 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-53.json|53/41628 enginex> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=rlp-52.json|52/41579 rlp> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-170.json|170/82558 wirex>
+*<https://nethermindeth.github.io/eipproof/client-nethermind.html|Nethermind>*: 0/41628 engine · 0/41628 enginex · 0/41579 rlp · 0/82558 wirex
+*<https://nethermindeth.github.io/eipproof/client-ethrex.html|ethrex>*: 0/41628 engine · 0/41628 enginex · 0/41579 rlp · 0/82558 wirex

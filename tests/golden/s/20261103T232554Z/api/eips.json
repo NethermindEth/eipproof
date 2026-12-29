@@ -193,5 +193,6 @@
  },
  "newest_release": "tests-bogota-devnet@v2.0.0",
  "snapshot": "2026-11-03T23:25:54Z",
- "source": "archive"
+ "source": "archive",
+ "stage_moves": null
 }

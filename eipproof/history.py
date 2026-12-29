@@ -20,7 +20,12 @@ def stamp_of(path):
 
 
 def same_content(path, snap):
-    return build.content_key(json.load(open(path))) == build.content_key(slim(snap))
+    return archive_key(json.load(open(path))) == archive_key(slim(snap))
+
+
+def archive_key(snap):
+    runs = {c: {k: v for k, v in r.items() if k != "run_metadata"} for c, r in snap["runs"].items()}
+    return build.content_key({**snap, "runs": runs})
 
 
 def slim(snap):

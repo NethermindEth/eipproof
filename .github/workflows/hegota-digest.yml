@@ -25,47 +25,92 @@ env:
 jobs:
   digest:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - run: make venv
-      - run: |
-          if git fetch -q --depth=1 origin "refs/heads/$DATA_BRANCH"; then
-            git show "FETCH_HEAD:$STATE_PATH" > "$RUNNER_TEMP/prev.json" 2>/dev/null || rm -f "$RUNNER_TEMP/prev.json"
+      - id: build
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          source .github/scripts/digest-state.sh
+          fetch_state
+          if [ "$branch_exists" = true ]; then
+            path=$(git ls-tree --name-only FETCH_HEAD -- "$STATE_PATH")
+            if [ -n "$path" ]; then git show "FETCH_HEAD:$STATE_PATH" > "$RUNNER_TEMP/prev.json"; fi
           fi
-          .venv/bin/python -m eipproof.cli digest --api "$API_URL" --prev "$RUNNER_TEMP/prev.json" \
-            --state-out "$RUNNER_TEMP/state.json" --mode-out "$RUNNER_TEMP/mode.txt" > "$RUNNER_TEMP/digest.txt"
+          flags=()
+          if [ "$DRY_RUN" = true ]; then flags+=(--dry-run); fi
+          .venv/bin/python -m eipproof.cli digest "${flags[@]}" --check-release --api "$API_URL" --prev "$RUNNER_TEMP/prev.json" \
+            --state-out "$RUNNER_TEMP/state.json" --mode-out "$RUNNER_TEMP/mode.txt" \
+            --payload-out "$RUNNER_TEMP/payload.json" --fallback-out "$RUNNER_TEMP/fallback.json" > "$RUNNER_TEMP/digest.txt"
+          if [ "$(cat "$RUNNER_TEMP/mode.txt")" = already-posted ]; then
+            echo "::notice::This snapshot or a newer one was already posted"
+            echo "digest mode: already-posted" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
           { echo '```'; cat "$RUNNER_TEMP/digest.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '<details><summary>Slack payload</summary>'; echo; echo '```json'; cat "$RUNNER_TEMP/payload.json"; echo '```'; echo '</details>'; } >> "$GITHUB_STEP_SUMMARY"
           echo "digest mode: $(cat "$RUNNER_TEMP/mode.txt")" >> "$GITHUB_STEP_SUMMARY"
+      - id: verify
+        if: steps.build.outputs.ready == 'true'
+        run: |
+          result=0
+          timeout 5m .venv/bin/python -m eipproof.digestcheck "$RUNNER_TEMP/payload.json" --api "$API_URL" --prev "$RUNNER_TEMP/prev.json" || result=$?
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          echo "digestcheck exit code: $result" >> "$GITHUB_STEP_SUMMARY"
       - id: post
+        if: steps.build.outputs.ready == 'true'
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ -z "$SLACK_WEBHOOK_URL" ] || [ "$DRY_RUN" = true ]; then
-            echo "::notice title=dry run::not posted; SLACK_WEBHOOK_URL set: $([ -n "$SLACK_WEBHOOK_URL" ] && echo yes || echo no), dry_run: ${DRY_RUN:-false}"
+          if [ "$DRY_RUN" = true ]; then
             echo "posted=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          jq -n --rawfile text "$RUNNER_TEMP/digest.txt" '{text: $text, unfurl_links: false, unfurl_media: false}' \
-            | curl -fsS --retry 3 -X POST -H 'Content-Type: application/json' --data @- "$SLACK_WEBHOOK_URL"
-          echo
+          if [ -z "$SLACK_WEBHOOK_URL" ]; then
+            echo "::error title=Slack::SLACK_WEBHOOK_URL is not set"
+            echo "posted=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          if ! form=$(bash .github/scripts/slack-post.sh "$RUNNER_TEMP/payload.json" "$RUNNER_TEMP/fallback.json"); then
+            echo "posted=false" >> "$GITHUB_OUTPUT"
+            echo "not posted to Slack, or not known to be posted; state not saved" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           echo "posted=true" >> "$GITHUB_OUTPUT"
-          echo "posted to Slack" >> "$GITHUB_STEP_SUMMARY"
+          echo "posted to Slack as $form" >> "$GITHUB_STEP_SUMMARY"
       - if: steps.post.outputs.posted == 'true'
+        env:
+          STATE_TOKEN: ${{ github.token }}
         run: |
           if [ ! -f "$RUNNER_TEMP/state.json" ]; then
             echo "state not saved, the digest wrote no state" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          export GIT_ASKPASS="$RUNNER_TEMP/askpass"
+          cat > "$GIT_ASKPASS" <<'SH'
+          #!/bin/sh
+          case "$1" in
+            Username*) echo x-access-token ;;
+            Password*) echo "$STATE_TOKEN" ;;
+          esac
+          SH
+          chmod 700 "$GIT_ASKPASS"
+          source .github/scripts/digest-state.sh
           for i in 1 2 3; do
-            if git fetch -q --depth=1 origin "refs/heads/$DATA_BRANCH"; then
+            fetch_state
+            if [ "$branch_exists" = true ]; then
               git checkout -q -B "$DATA_BRANCH" FETCH_HEAD
             else
               git checkout -q --orphan "$DATA_BRANCH"
@@ -80,8 +125,17 @@ jobs:
             if [ "$i" = 3 ]; then exit 1; fi
           done
           echo "state saved to $DATA_BRANCH:$STATE_PATH" >> "$GITHUB_STEP_SUMMARY"
-      - if: ${{ !inputs.dry_run }}
+      - name: Report verification and mode after posting
+        if: steps.build.outputs.ready == 'true'
+        env:
+          CHECK_RESULT: ${{ steps.verify.outputs.result }}
         run: |
+          if [ "$CHECK_RESULT" = 2 ] || [ "$CHECK_RESULT" = 124 ]; then
+            echo "::warning title=digestcheck::could not check all sources (exit $CHECK_RESULT)"
+          elif [ "$CHECK_RESULT" != 0 ]; then
+            echo "::error title=digestcheck::verification exited with $CHECK_RESULT"
+            exit 1
+          fi
           mode=$(cat "$RUNNER_TEMP/mode.txt")
           if [ "$mode" != normal ]; then
             echo "::error title=digest mode::digest mode is $mode, not normal; see the digest in the job summary"

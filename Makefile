@@ -1,8 +1,13 @@
 PY ?= .venv/bin/python
 PORT ?= 8765
 ARGS ?=
+API ?= https://nethermindeth.github.io/eipproof/api
+PREV ?=
+PREV_ARG = $(if $(PREV),--prev "$(PREV)")
+PREVIEW ?= /tmp/eipproof-digest.txt
+PAYLOAD ?= /tmp/eipproof-digest-payload.json
 
-.PHONY: help venv test golden check build offline serve site
+.PHONY: help venv test golden check build offline serve site digest digest-local digest-check
 
 help:
 	@echo "make site      build site/ from the latest snapshot and serve it on http://localhost:$(PORT)"
@@ -13,6 +18,9 @@ help:
 	@echo "make check     HTML balance and internal links of site/"
 	@echo "make serve     serve site/ on http://localhost:$(PORT)"
 	@echo "make venv      install the pinned dependencies into .venv with uv"
+	@echo "make digest    print the text of the weekly Slack blocks from the published API (API=... for another)"
+	@echo "make digest-local  print the text of the weekly Slack blocks from site/api"
+	@echo "make digest-check  check the Slack payload from API: block limits, every link and number against hive, EIPs and execution-specs"
 
 venv:
 	uv sync -q --frozen
@@ -37,3 +45,13 @@ serve:
 
 site: offline
 	$(MAKE) serve
+
+digest: venv
+	$(PY) -m eipproof.cli digest --dry-run --api "$(API)" $(PREV_ARG)
+
+digest-local: venv
+	$(PY) -m eipproof.cli digest --dry-run --api site/api $(PREV_ARG)
+
+digest-check: venv
+	$(PY) -m eipproof.cli digest --dry-run --api "$(API)" $(PREV_ARG) --payload-out $(PAYLOAD) > $(PREVIEW)
+	$(PY) -m eipproof.digestcheck $(PAYLOAD) --api "$(API)" $(PREV_ARG)
