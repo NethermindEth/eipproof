@@ -47,11 +47,11 @@ site: offline
 	$(MAKE) serve
 
 digest: venv
-	$(PY) -m eipproof.cli digest --api "$(API)" $(PREV_ARG)
+	$(PY) -m eipproof.cli digest --dry-run --api "$(API)" $(PREV_ARG)
 
 digest-local: venv
-	$(PY) -m eipproof.cli digest --api site/api $(PREV_ARG)
+	$(PY) -m eipproof.cli digest --dry-run --api site/api $(PREV_ARG)
 
 digest-check: venv
-	$(PY) -m eipproof.cli digest --api "$(API)" $(PREV_ARG) --payload-out $(PAYLOAD) > $(PREVIEW)
+	$(PY) -m eipproof.cli digest --dry-run --api "$(API)" $(PREV_ARG) --payload-out $(PAYLOAD) > $(PREVIEW)
 	$(PY) -m eipproof.digestcheck $(PAYLOAD) --api "$(API)" $(PREV_ARG)

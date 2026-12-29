@@ -84,10 +84,10 @@ def test_every_line_of_the_goldens_is_recognised():
 
 def test_stage_line_items_are_parsed(monkeypatch):
     seen = []
-    monkeypatch.setattr(digestcheck, "check_stage_move", lambda repo, eip, move, commit, report: seen.append((eip, move, commit)))
+    monkeypatch.setattr(digestcheck, "check_stage_move", lambda repo, ref, eip, move, commit, report: seen.append((eip, move, commit)))
     line = "• Stage Considered → Scheduled, by EIP-8081 commit: <https://github.com/ethereum/EIPs/commit/c4f09a4f00|EIP-8483>, EIP-7851"
     m = digestcheck.STAGE.match(line)
-    digestcheck.check_stage_line(None, m.group(1), m.group(2), digestcheck.Report())
+    digestcheck.check_stage_line(None, "abc", m.group(1), m.group(2), digestcheck.Report())
     assert seen == [("8483", "Considered → Scheduled", "c4f09a4f00"), ("7851", "Considered → Scheduled", None)]
 
 
@@ -104,11 +104,11 @@ def stub_eips(monkeypatch, meta=META):
 def test_scope_line_is_checked_against_the_meta_eip(monkeypatch, capsys):
     stub_eips(monkeypatch)
     report = digestcheck.Report()
-    digestcheck.check_scope("*Scheduled*: EIP-8015, EIP-8141 · <https://x|2 Considered>\n", report)
-    digestcheck.check_scope("*Scheduled*: EIP-8141 · <https://x|3 Considered>\n", report)
+    digestcheck.check_scope("*Scheduled*: EIP-8015, EIP-8141 · <https://x|2 Considered>\n", {"eips": {"meta": {"head": "abc"}}}, report)
+    digestcheck.check_scope("*Scheduled*: EIP-8141 · <https://x|3 Considered>\n", {"eips": {"meta": {"head": "abc"}}}, report)
     out = capsys.readouterr().out
-    assert "ok   scheduled EIPs: digest 8015, 8141, EIP-8081 at master 8015, 8141" in out
-    assert "FAIL scheduled EIPs: digest 8141" in out and "FAIL considered EIPs: digest 3, EIP-8081 at master 2" in out
+    assert "ok   scheduled EIPs: digest 8015, 8141, EIP-8081 at abc 8015, 8141" in out
+    assert "FAIL scheduled EIPs: digest 8141" in out and "FAIL considered EIPs: digest 3, EIP-8081 at abc 2" in out
     assert report.failures == 2
 
 
@@ -128,7 +128,7 @@ def test_dated_section_compares_with_primary_sources_and_rejects_unknown_lines(m
     stub_eips(monkeypatch)
     monkeypatch.setattr(digestcheck, "github_releases", lambda: {"tests-hegota-devnet@v1.0.0": {"created_at": "2026-12-21T23:56:22Z", "published_at": "x"},
                                                                  "tests-hegota-devnet@v0.1.0": {"created_at": "2026-12-11T20:00:23Z", "published_at": "x"}})
-    monkeypatch.setattr(digestcheck, "stage_history", lambda repo: [("c4f09a4fa8", "2026-12-11T10:12:48Z", {"8141": ["Scheduled"], "8015": ["Scheduled"]})])
+    monkeypatch.setattr(digestcheck, "stage_history", lambda repo, ref: [("c4f09a4fa8", "2026-12-11T10:12:48Z", {"8141": ["Scheduled"], "8015": ["Scheduled"]})])
     api = {**SNAP_API, "eips": {**SNAP_API["eips"], "eips": [{"eip": "8141"}, {"eip": "8015"}]}}
     text = ("*Last 28 days*:\n"
             f"• Test releases tests-hegota-devnet: <{RELEASE_URL}|v1.0.0> 2026-12-21\n"
@@ -147,6 +147,7 @@ def test_dated_section_compares_with_primary_sources_and_rejects_unknown_lines(m
 def test_new_line_types_are_recognised_and_a_stray_number_is_not():
     report = digestcheck.Report()
     lines = ["*Last 28 days*:", "• 2026-12-26 EIP-8483 spec: <https://github.com/ethereum/EIPs/commit/7107043e22|Update EIP-8483: x>",
+             "• 20 runs: test count changed", "_Changes since 2026-12-21 left out to fit Slack (60 lines)._",
              "• EIP-8565 dropped from the fork by EIP-8081, 2026-12-13", "• Test releases tests-hegota-devnet: v1.0.0 2026-12-21",
              "*Scheduled*: EIP-8141 · <https://x|19 Considered>", "• Stage commits: <https://github.com/ethereum/EIPs/commits/master/EIPS/eip-8081.md|EIP-8081 log>"]
     digestcheck.check_unrecognised("\n".join(lines) + "\n*Scheduled*: EIP-8141 and 3 more\n", report)
@@ -162,7 +163,7 @@ def test_the_golden_payload_keeps_every_slack_limit(capsys):
     digestcheck.check_payload(json.load(open(PAYLOAD)), report)
     out = capsys.readouterr().out
     assert report.failures == 0
-    assert "ok   block count: 9 of at most 50" in out and "ok   visible length: " in out and "ok   section 1: " in out
+    assert "ok   block count: 10 of at most 50" in out and "ok   visible length: " in out and "ok   section 1: " in out
 
 
 def test_a_payload_over_a_slack_limit_fails(capsys):
@@ -253,18 +254,66 @@ def test_checker_compares_old_run_totals_against_hive(monkeypatch):
         assert report.failures == expected
 
 
-def test_header_release_is_named_only_when_no_shown_run_is_older(capsys):
-    head = "*Failed tests*, newest hive run of each simulator"
-    api = fake_api()
-    for text, expected in [(f"{head}, on v1.0.0:", 0), (f"{head}:", 1)]:
+def test_digestcheck_reads_public_releases_without_login(tmp_path, monkeypatch, capsys):
+    import io
+    for name in ("HOME", "GH_CONFIG_DIR"):
+        (tmp_path / name).mkdir()
+        monkeypatch.setenv(name, str(tmp_path / name))
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    calls = []
+
+    def public_data(request, timeout):
+        calls.append(request.full_url)
+        assert not request.has_header("Authorization")
+        if len(calls) == 1:
+            raise TimeoutError()
+        return io.BytesIO(b'[{"tag_name":"tests-hegota-devnet@v1.0.0","body":"hegota-devnet-1"}]')
+
+    monkeypatch.setattr(digestcheck.urllib.request, "urlopen", public_data)
+    monkeypatch.setattr(digestcheck.sources.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(digestcheck, "status_of", lambda url: 200)
+    monkeypatch.setattr(digest, "load", lambda src: SNAP_API)
+    text = tmp_path / "digest"
+    text.write_text("*Devnet*: <https://notes.ethereum.org/@ethpandaops/hegota-devnet-1|hegota-devnet-1 spec>\n")
+    digestcheck.github_releases.cache_clear()
+    assert digestcheck.main([str(text), "--api", str(tmp_path)]) == 0
+    assert calls == ["https://api.github.com/repos/ethereum/execution-specs/releases?per_page=100&page=1"] * 2
+    assert "ok   devnet spec" in capsys.readouterr().out
+    digestcheck.github_releases.cache_clear()
+
+
+def test_rotated_listing_and_network_errors_are_not_failed_claims(monkeypatch, capsys):
+    monkeypatch.setattr(digestcheck, "result_doc", lambda run, cache: (RESULTS, None, (2, 10)))
+    monkeypatch.setattr(digestcheck, "listing_by_file", lambda: {})
+    report = digestcheck.Report()
+    digestcheck.check_count(fake_api(), "reth", "engine", 2, 10, report, {})
+    monkeypatch.setattr(digestcheck.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(digestcheck, "status_of", lambda url: 503)
+    digestcheck.check_links(TEXT, report)
+    assert report.result() == 2
+    out = capsys.readouterr().out
+    assert "could not check reth engine release" in out and "could not check link" in out and "0 failed" in out
+
+
+def test_link_checks_back_off_only_for_transient_failures(monkeypatch):
+    for code, result, waits in [(503, 0, [1, 2]), (408, 0, [1, 2]), (429, 0, [1, 2]), ("timeout", 0, [1, 2]),
+                                (403, 2, []), (404, 1, [])]:
+        delays = []
+        responses = iter([code, code, 200])
+        monkeypatch.setattr(digestcheck.time, "sleep", delays.append)
+        monkeypatch.setattr(digestcheck, "status_of", lambda url: next(responses))
         report = digestcheck.Report()
-        digestcheck.check_clients(text, api, report, {})
-        assert report.failures == expected
-    api["eips"]["newest_release"] = "tests-hegota-devnet@v1.0.1"
-    for text, expected in [(f"{head}:", 0), (f"{head}, on v1.0.1:", 1)]:
-        report = digestcheck.Report()
-        digestcheck.check_clients(text, api, report, {})
-        assert report.failures == expected
+        digestcheck.check_links("<https://example.org|site>", report)
+        assert delays == waits and report.result() == result
+
+
+def test_recent_section_keeps_spec_commits_after_stage_warning():
+    head = "*Last 28 days*:"
+    spec = "• 2026-12-28 EIP-7851 spec: <https://github.com/ethereum/EIPs/commit/abc123|Update EIP-7851>"
+    more = "• <https://example.org|4 more spec commits>"
+    text = "\n".join([head, digest.NO_MOVES, spec, more, "*Failed tests*", "• other"])
+    assert digestcheck.recent_section(text) == (head, [spec, more])
 
 
 def test_a_site_link_with_an_anchor_needs_that_id_on_the_page(monkeypatch, capsys):

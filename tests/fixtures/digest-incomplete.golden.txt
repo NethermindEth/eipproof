@@ -4,17 +4,18 @@ Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-dev
 • Reth rlp: no complete run (was 6 failed)
 • ethrex wirex: no complete run (was 0 failed)
 *Failed tests*, newest hive run of each simulator, on v1.0.0:
-*<https://nethermindeth.github.io/eipproof/client-go-ethereum.html|Geth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-2.json|2 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-2.json|2 enginex> · 0 rlp · 0 wirex
+*<https://nethermindeth.github.io/eipproof/client-go-ethereum.html|Geth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-2.json|2/41628 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-2.json|2/41628 enginex> · 0/41579 rlp · 0/82558 wirex
 _engine failures:_ EIP-8141 `test_invalid_tx_fields` 2
-*<https://nethermindeth.github.io/eipproof/client-reth.html|Reth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-7.json|7 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-7.json|7 enginex> · no complete rlp run · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-439.json|439 wirex>
+*<https://nethermindeth.github.io/eipproof/client-reth.html|Reth>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-7.json|7/41628 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-7.json|7/41628 enginex> · no complete rlp run (age unknown) · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-439.json|439/82518 wirex>
 _engine failures:_ EIP-7928 `test_bal_invalid_ordering` 3 · `test_high_gas_price_paris` 1 · EIP-1559 `test_invalid_chain_id` 1 · <https://nethermindeth.github.io/eipproof/client-reth.html|2 more>
-*<https://nethermindeth.github.io/eipproof/client-besu.html|Besu>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-53.json|53 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-53.json|53 enginex> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=rlp-52.json|52 rlp> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-170.json|170 wirex>
+*<https://nethermindeth.github.io/eipproof/client-besu.html|Besu>*: <https://hive.ethpandaops.io/hegota/suite.html?suiteid=engine-53.json|53/41628 engine> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=enginex-53.json|53/41628 enginex> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=rlp-52.json|52/41579 rlp> · <https://hive.ethpandaops.io/hegota/suite.html?suiteid=wirex-170.json|170/82558 wirex>
 _engine failures:_ EIP-4844 `test_fork_transition_excess_blob_gas_post_blob_genesis` 36 · EIP-7918 `test_reserve_price_at_transition` 11 · EIP-8565 `test_vouch_reset_around_system_call` 4 · <https://nethermindeth.github.io/eipproof/client-besu.html|1 more>
-*<https://nethermindeth.github.io/eipproof/client-ethrex.html|ethrex>*: 0 engine · 0 enginex · 0 rlp · no complete wirex run
-*0 failed* in engine, enginex, rlp, wirex: Nethermind
+*<https://nethermindeth.github.io/eipproof/client-nethermind.html|Nethermind>*: 0/41628 engine · 0/41628 enginex · 0/41579 rlp · 0/82558 wirex
+*<https://nethermindeth.github.io/eipproof/client-ethrex.html|ethrex>*: 0/41628 engine · 0/41628 enginex · 0/41579 rlp · no complete wirex run (age unknown)
 *Tests behind spec*, commits for test authors to cover:
 • <https://github.com/ethereum/EIPs/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...ab15ef2300000000000000000000000000000000|EIP-8141>: 2 commits
 • <https://github.com/ethereum/EIPs/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...7107043e00000000000000000000000000000000|EIP-8483>: 1 commit
 *Scheduled*: EIP-8141, EIP-8483 · <https://nethermindeth.github.io/eipproof/|1 Considered>
 *Devnet*: <https://notes.ethereum.org/@ethpandaops/hegota-devnet-1|hegota-devnet-1 spec> · images under test: hegota-devnet-1 · <https://github.com/ethereum/execution-specs/issues/4191|test release tracker>
-<https://nethermindeth.github.io/eipproof/|eipproof> · <https://nethermindeth.github.io/eipproof/changes.html|3 open spec PRs>
+EIP-8081 is Hegotá’s meta EIP.
+<https://nethermindeth.github.io/eipproof/|eipproof> · <https://nethermindeth.github.io/eipproof/changes.html|3 open spec PRs in ethereum/EIPs>
