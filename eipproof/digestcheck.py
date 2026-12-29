@@ -6,7 +6,8 @@ import re
 import sys
 import urllib.error
 import urllib.request
-from urllib.parse import parse_qs, urlparse
+from datetime import timedelta
+from urllib.parse import parse_qs, quote, urlparse
 
 from . import config, digest, index, render, sources
 from .chain import release_short
@@ -34,14 +35,24 @@ TITLE_RELEASE = re.compile(r"^Tests <[^|]+\|([^>]+)>$")
 IMAGES = re.compile(r"^\*Devnet\*: hive images under test: (\S+)$")
 OTHER_IMAGE = re.compile(r"^• (\S+) image: (\S+)$")
 FOOTER = re.compile(r"^<[^|]+\|eipproof> · <[^|]+\|(?:(\d+) open spec PRs?|open spec PR list could not be read)>$")
+RECENT_HEAD = re.compile(r"^\*Last (\d+) days\*:$")
+RECENT_RELEASES = re.compile(r"^• Test releases (\S+): (.+)$")
+RELEASE_PART = re.compile(r"^(?:<([^|>]+)\|([^>]+)>|(\S+)) (\d{4}-\d\d-\d\d)$")
+RECENT_STAGE = re.compile(r"^• (\d{4}-\d\d-\d\d) (?:<https://github\.com/ethereum/EIPs/commit/([0-9a-f]+)\|EIP-\d+ commit>|EIP-\d+ commit): (.+)$")
+GROUPED_STAGE = re.compile(r"^• (.+) by EIP-\d+, (\d{4}-\d\d-\d\d)(?: to (\d{4}-\d\d-\d\d))?$")
+STAGE_GROUP = re.compile(r"^((?:EIP-\d+, )*EIP-\d+) (?:→ (\w+)|(dropped from the fork))$")
+RECENT_SPEC = re.compile(r"^• (\d{4}-\d\d-\d\d) EIP-(\d+) spec: <https://github\.com/ethereum/EIPs/commit/([0-9a-f]+)\|([^>]+)>$")
+MORE_SPEC = re.compile(r"^• <[^|]+\|(\d+) more spec commits?>$")
+SCOPE = re.compile(r"^\*Scheduled\*: (none|(?:EIP-\d+, )*EIP-\d+) · <[^|]+\|(\d+) Considered>$")
 SAVED_STATE = [re.compile(p) for p in (r"^\*Since \d{4}-\d\d-\d\d\*:$", r"^No changes since \d{4}-\d\d-\d\d\.$",
                                          r"^• <[^|]+\|\d+ more spec commits?>$", r"^_Comparison reset: .+\._$")]
 TEXT_ONLY = [re.compile(p) for p in (r"^_Left out to fit Slack: .+\._$", r"^(?:\*Devnet\*: )?<https://notes\.ethereum\.org/@ethpandaops/[^|]+\|\S+ spec>",
                                        r"^<https://github\.com/ethereum/execution-specs/issues/\d+\|test release tracker>$",
-                                       r"^• <[^|]+\|[A-Za-z][\w-]*>: (?!\d).+$", r"^:warning: .+$")]
+                                       r"^• <[^|]+\|[A-Za-z][\w-]*>: (?!\d).+$", r"^:warning: .+$",
+                                       r"^• Stage commits: <https://github\.com/ethereum/EIPs/commits/master/EIPS/eip-\d+\.md\|EIP-\d+ log>$")]
 LABELS = {v: k for k, v in config.CLIENT_LABEL.items()}
 KNOWN = [TITLE, CLIENT_LINE, CLEAN_LINE, GROUPS, CLIENTS_HEAD, BEHIND, BEHIND_SUMMARY, STAGE, SPEC, RESULT_CHANGE, NEW_RELEASE,
-         TITLE_RELEASE, IMAGES, OTHER_IMAGE, FOOTER]
+         TITLE_RELEASE, IMAGES, OTHER_IMAGE, FOOTER, RECENT_HEAD, RECENT_RELEASES, RECENT_STAGE, GROUPED_STAGE, RECENT_SPEC, SCOPE]
 
 
 class Report:
@@ -209,9 +220,170 @@ def check_footer(text, api, report):
             report.check(int(m.group(1)) == real, "open spec PRs", f"digest {m.group(1)}, API changes.json {real}")
 
 
+def recent_section(text):
+    lines = text.splitlines()
+    at = next((i for i, line in enumerate(lines) if RECENT_HEAD.match(line)), None)
+    if at is None:
+        return None, []
+    rest = lines[at + 1:]
+    end = next((i for i, line in enumerate(rest) if not line.startswith("• ")), len(rest))
+    return lines[at], rest[:end]
+
+
+@functools.lru_cache(maxsize=1)
+def github_releases():
+    found = {}
+    for page in range(1, 11):
+        rows = sources.gh_api(f"repos/{config.EELS_REPO}/releases?per_page=100&page={page}")
+        found.update({r["tag_name"]: r for r in rows})
+        if len(rows) < 100:
+            break
+    return found
+
+
+def tracked_release(tag):
+    return index.release_line(tag) is not None
+
+
+def check_recent_releases(name, parts, span, report):
+    shown = set()
+    for part in parts.split(" · "):
+        m = RELEASE_PART.match(part)
+        if m is None:
+            report.check(False, "test release", f"unrecognised part {part!r}")
+            continue
+        tag, shown_day = f"{name}@{m.group(2) or m.group(3)}", m.group(4)
+        shown.add(tag)
+        real = github_releases().get(tag)
+        created = real and digest.parse_time(real["created_at"])
+        report.check(bool(real) and created.strftime("%Y-%m-%d") == shown_day and span[0] <= created <= span[1], f"release {tag}",
+                     f"digest {shown_day}, GitHub release created {real and real['created_at']} published {real and real['published_at']}")
+        if m.group(1):
+            want = f"{config.GITHUB}/{config.EELS_REPO}/releases/tag/{quote(tag, safe='')}"
+            report.check(html.unescape(m.group(1)) == want, f"release {tag} link", m.group(1))
+    return shown
+
+
+def releases_in_window(span):
+    return {tag for tag, r in github_releases().items() if tracked_release(tag) and span[0] <= digest.parse_time(r["created_at"]) <= span[1]}
+
+
+@functools.cache
+def stage_history(repo):
+    path = f"EIPS/eip-{config.META_EIP}.md"
+    raw = sources.git(repo, "log", config.EIPS_BRANCH, "--format=%H%x09%cI", "--", path)
+    rows = [line.split("\t") for line in raw.splitlines() if "\t" in line]
+    return [(sha, date, index.meta_stages(sources.git(repo, "show", f"{sha}:{path}"))) for sha, date in rows]
+
+
+def last_stage_change(repo, eip):
+    history = stage_history(repo)
+    for (sha, date, stages), (_, _, older) in zip(history, history[1:]):
+        if stages.get(eip) != older.get(eip):
+            return sha, digest.parse_time(date)
+    return (history[-1][0], digest.parse_time(history[-1][1])) if history and eip in history[-1][2] else (None, None)
+
+
+def stage_eips(group):
+    m = STAGE_GROUP.match(group)
+    if m is None:
+        return None, []
+    return (None if m.group(3) else m.group(2)), [e.removeprefix("EIP-") for e in m.group(1).split(", ")]
+
+
+def check_recent_stage(repo, groups, days, sha, span, report):
+    shown = set()
+    for group in groups.split("; "):
+        target, eips = stage_eips(html.unescape(group))
+        if not eips:
+            report.check(False, "stage move", f"unrecognised group {group!r}")
+        for eip in eips:
+            shown.add(eip)
+            head = meta_stage(repo, config.EIPS_BRANCH, eip)
+            commit, when = last_stage_change(repo, eip)
+            day = when.strftime("%Y-%m-%d") if when else None
+            ok = head == target and when is not None and days[0] <= day <= days[-1] and span[0] <= when <= span[1] and (sha is None or commit.startswith(sha))
+            report.check(ok, f"EIP-{eip} stage move", f"digest {target or 'dropped'} {'..'.join(days)}{' ' + sha if sha else ''}, "
+                         f"EIP-{config.META_EIP} at {config.EIPS_BRANCH} {head}, last stage change {commit and commit[:10]} {when}")
+    return shown
+
+
+def stage_moves_in_window(repo, api, span):
+    found = set()
+    for row in api["eips"]["eips"]:
+        when = last_stage_change(repo, row["eip"])[1]
+        if when is not None and span[0] <= when <= span[1]:
+            found.add(row["eip"])
+    return found
+
+
+def check_recent_spec(repo, m, span, report):
+    shown_day, eip, commit, subject = m.group(1), m.group(2), m.group(3), html.unescape(m.group(4))
+    real_subject, date = sources.git(repo, "log", "-1", "--format=%s%x09%cI", commit).strip().rsplit("\t", 1)
+    touched = sources.git(repo, "log", "-1", "--format=%H", commit, "--", f"EIPS/eip-{eip}.md").strip()
+    when = digest.parse_time(date)
+    ok = real_subject == subject and when.strftime("%Y-%m-%d") == shown_day and span[0] <= when <= span[1] and touched.startswith(commit)
+    report.check(ok, f"EIP-{eip} dated spec commit", f"{commit[:10]} {date} {real_subject!r}, changes eip-{eip}.md: {bool(touched.startswith(commit))}")
+
+
+def spec_commits_in_window(repo, api, span):
+    found = set()
+    for row in digest.behind_rows(api):
+        todo = row["eels_todo"]
+        base = todo["diff_url"].rsplit("/", 1)[1].split("...")[0]
+        raw = sources.git(repo, "log", "--format=%H%x09%cI", f'{base}..{todo["head"]}', "--", f'EIPS/eip-{row["eip"]}.md')
+        found |= {sha for sha, date in (line.split("\t") for line in raw.splitlines()) if span[0] <= digest.parse_time(date) <= span[1]}
+    return found
+
+
+def check_recent(text, api, report):
+    head, lines = recent_section(text)
+    if head is None:
+        return
+    report.check(int(RECENT_HEAD.match(head).group(1)) == digest.WINDOW_DAYS, "dated window", f"digest {head}, {digest.WINDOW_DAYS} days to the snapshot {api['eips']['snapshot']}")
+    span = digest.window(api)
+    repo = sources.ensure_repo("EIPs.git", config.EIPS_REPO, f"+refs/heads/{config.EIPS_BRANCH}:refs/heads/{config.EIPS_BRANCH}")
+    releases, moves, specs, more = set(), set(), set(), 0
+    for line in lines:
+        if (m := RECENT_RELEASES.match(line)):
+            releases |= check_recent_releases(m.group(1), m.group(2), span, report)
+        elif (m := RECENT_STAGE.match(line)):
+            moves |= check_recent_stage(repo, m.group(3), [m.group(1)], m.group(2), span, report)
+        elif (m := GROUPED_STAGE.match(line)):
+            moves |= check_recent_stage(repo, m.group(1), [m.group(2), m.group(3) or m.group(2)], None, span, report)
+        elif (m := RECENT_SPEC.match(line)):
+            check_recent_spec(repo, m, span, report)
+            specs.add(m.group(3))
+        elif (m := MORE_SPEC.match(line)):
+            more = int(m.group(1))
+        elif line != "• no dated changes":
+            report.check(False, "dated change", f"unrecognised line {line!r}")
+    want = releases_in_window(span)
+    report.check(releases == want, "test releases in window", f"digest {sorted(releases)}, GitHub releases {sorted(want)}")
+    want = stage_moves_in_window(repo, api, span)
+    report.check(moves == want, "stage moves in window", f"digest {sorted(moves)}, EIP-{config.META_EIP} history {sorted(want)}")
+    want = spec_commits_in_window(repo, api, span)
+    report.check(len(specs) + more == len(want) and all(any(w.startswith(s) for w in want) for s in specs), "spec commits in window",
+                 f"digest {len(specs)} shown + {more} more, {config.EIPS_REPO} {len(want)} not covered by the tests")
+
+
+def check_scope(text, report):
+    m = next((m for line in text.splitlines() if (m := SCOPE.match(line))), None)
+    if m is None:
+        return
+    repo = sources.ensure_repo("EIPs.git", config.EIPS_REPO, f"+refs/heads/{config.EIPS_BRANCH}:refs/heads/{config.EIPS_BRANCH}")
+    stages = index.meta_stages(sources.git(repo, "show", f"{config.EIPS_BRANCH}:EIPS/eip-{config.META_EIP}.md"))
+    scheduled = sorted((e for e, s in stages.items() if s and s[0] == digest.SCOPE_STAGE), key=digest.eip_key)
+    counted = sum(1 for s in stages.values() if s and s[0] == digest.COUNTED_STAGE)
+    shown = [] if m.group(1) == "none" else [e.removeprefix("EIP-") for e in m.group(1).split(", ")]
+    report.check(shown == scheduled, "scheduled EIPs", f"digest {', '.join(shown) or 'none'}, EIP-{config.META_EIP} at {config.EIPS_BRANCH} {', '.join(scheduled) or 'none'}")
+    report.check(int(m.group(2)) == counted, "considered EIPs", f"digest {m.group(2)}, EIP-{config.META_EIP} at {config.EIPS_BRANCH} {counted}")
+
+
 def saved_state_numbers(text, report):
+    section = set(recent_section(text)[1])
     for line in text.splitlines():
-        if any(p.match(line) for p in SAVED_STATE) and re.search(r"\d", digest.visible(line)):
+        if line not in section and any(p.match(line) for p in SAVED_STATE) and re.search(r"\d", digest.visible(line)):
             print(f"note {digest.visible(line)}: compared with the saved state of the earlier post, no primary source")
 
 
@@ -296,6 +468,8 @@ def main(argv=None):
     check_spec(text, api, report)
     check_title(text, api, report)
     check_footer(text, api, report)
+    check_recent(text, api, report)
+    check_scope(text, report)
     saved_state_numbers(text, report)
     check_unrecognised(text, report)
     print(f"{report.failures} failed")

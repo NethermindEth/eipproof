@@ -1,10 +1,15 @@
 *Hegotá weekly* · 2026-11-03 23:25 UTC
 Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-bogota-devnet%40v2.0.0|tests-bogota-devnet@v2.0.0>
-_Comparison reset: no saved state from an earlier post; changes are listed from the next post._
+_Comparison reset: no saved state from an earlier post; client results not compared._
+*Last 28 days*:
+• Test releases tests-bogota-devnet: <https://github.com/ethereum/execution-specs/releases/tag/tests-bogota-devnet%40v2.0.0|v2.0.0> 2026-10-27 · <https://github.com/ethereum/execution-specs/releases/tag/tests-bogota-devnet%40v1.1.1|v1.1.1> 2026-10-21 · <https://github.com/ethereum/execution-specs/releases/tag/tests-bogota-devnet%40v1.1.0|v1.1.0> 2026-10-13
+• 2026-11-01 EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/dc5d5fa688|Update EIP-8141: Transaction nonce check boundary>
+• 2026-10-27 EIP-7906 spec: <https://github.com/ethereum/EIPs/commit/9099f412d2|Update EIP-7906: say where storage-kept nonce changes appear>
 _Hive runs missing from the site API: Nethermind, Geth, Reth, ethrex, Besu_
 *Tests behind spec*, commits for test authors to cover:
 • <https://github.com/ethereum/EIPs/compare/25ac2920ea3a958911e380498bb7c8fbca201542...9099f412d228ec80ec27b713df6da61993bf4702|EIP-7906>: 1 commit
 • <https://github.com/ethereum/EIPs/compare/7372d10a457b29eceb02cd052345af165de1fb60...dc5d5fa688b7fe87b95a907fcc128b4fde2f4d2f|EIP-8141>: 1 commit
+*Scheduled*: EIP-8141 · <https://nethermindeth.github.io/eipproof/|7 Considered>
 *Devnet*: hive images under test: bogota-devnet-2
 • Besu image: bogota-devnet-1
 <https://nethermindeth.github.io/eipproof/|eipproof> · <https://nethermindeth.github.io/eipproof/changes.html|21 open spec PRs>

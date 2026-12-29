@@ -405,6 +405,10 @@ NOW_LIVE = datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc)
 RELEASE = "tests-hegota-devnet@v1.0.0"
 HIVE = "https://hive.ethpandaops.io/hegota"
 EIPS = "https://github.com/ethereum/EIPs"
+OUTSIDE = "2026-09-14T19:46:48Z"
+EDGE = "2026-11-30T23:04:22Z"
+RELEASES = [{"tag": RELEASE, "date": "2026-12-21T23:56:22Z"}, {"tag": "tests-hegota-devnet@v0.1.0", "date": "2026-12-11T14:00:23-06:00"},
+            {"tag": "tests-bogota-devnet@v2.0.0", "date": "2026-10-27T19:22:26Z"}]
 
 
 def hive_run(sim, fails, ntests=41628, release=RELEASE, complete=True, groups=None, image=None):
@@ -435,19 +439,21 @@ def todo(eip, commits, base):
             "head_date": "2026-12-24T13:36:27Z", "diff_url": f"{EIPS}/compare/{base}...{commits[-1]}"}
 
 
-def eip_row(eip, stage, stage_commit=None, behind=(), subjects=()):
+def eip_row(eip, stage, stage_commit=None, behind=(), subjects=(), stage_date=OUTSIDE, dates=None):
     row = {"eip": eip, "stage": [stage] if stage else [], "page": f"https://nethermindeth.github.io/eipproof/eip-{eip}.html",
            "eels_todo": todo(eip, list(behind), "a" * 40) if behind else None,
-           "spec_commits": [{"commit": c, "subject": s, "url": f"{EIPS}/commit/{c}"} for c, s in zip(behind, subjects)]}
-    if stage_commit:
-        row["stage_commit"] = {"commit": stage_commit, "url": f"{EIPS}/commit/{stage_commit}", "subject": "Update EIP-8081: decisions"}
+           "spec_commits": [{"commit": c, "subject": s, "date": d, "url": f"{EIPS}/commit/{c}"}
+                            for c, s, d in zip(behind, subjects, dates or [OUTSIDE] * len(behind))]}
+    row["stage_commit"] = {"commit": stage_commit, "date": stage_date, "url": f"{EIPS}/commit/{stage_commit}", "subject": "Update EIP-8081: decisions"} if stage_commit else None
     return row
 
 
 def live_docs():
     eips = [eip_row("8141", "Scheduled", "e400af28" + "0" * 32, ["3c628d52" + "0" * 32, "ab15ef23" + "0" * 32],
-                    ["Update EIP-8141: add forward compatibility section", "Update EIP-8141: allow <self> deploy & more"]),
-            eip_row("8483", "Scheduled", "c4f09a4f" + "0" * 32, ["7107043e" + "0" * 32], ["Update EIP-8483: hegota-devnet-2 updates"]),
+                    ["Update EIP-8141: add forward compatibility section", "Update EIP-8141: allow <self> deploy & more"],
+                    dates=["2026-12-22T07:41:53-07:00", "2026-12-24T13:36:27-07:00"]),
+            eip_row("8483", "Scheduled", "c4f09a4f" + "0" * 32, ["7107043e" + "0" * 32], ["Update EIP-8483: hegota-devnet-2 updates"],
+                    stage_date="2026-12-11T10:12:48Z", dates=["2026-12-26T15:24:48-07:00"]),
             eip_row("7851", "Considered", "aad37d71" + "0" * 32), eip_row("8565", None)]
     clients = {
         "nethermind": clean_runs(),
@@ -469,7 +475,7 @@ def live_docs():
                       "meta": {"eip": "8081", "name": "Hegotá", "url": f"{EIPS}/blob/master/EIPS/eip-8081.md"}},
         "changes.json": {"fork": "bogota", "snapshot": SNAP_LIVE, "source": "live", "pending": pending, "changes": []},
         "status.json": {"fork": "bogota", "snapshot": SNAP_LIVE, "source": "live", "newest_release": RELEASE, "source_problems": []},
-        "releases.json": {"fork": "bogota", "newest_release": RELEASE, "notes": {
+        "releases.json": {"fork": "bogota", "newest_release": RELEASE, "releases": copy.deepcopy(RELEASES), "notes": {
             "devnet": "hegota-devnet-1", "devnet_url": "https://notes.ethereum.org/@ethpandaops/hegota-devnet-1",
             "tracker_url": "https://github.com/ethereum/execution-specs/issues/4191"}},
         **{f"client/{c}.json": client_doc(c, runs) for c, runs in clients.items()},
@@ -548,7 +554,7 @@ def test_quiet_week_matches_golden(tmp_path):
 def test_first_post_without_state_matches_golden(tmp_path):
     kind, text, new_state = run_digest(live(tmp_path), None, digest.NO_STATE)
     golden("digest-first.golden.txt", text)
-    assert "_Comparison reset: no saved state from an earlier post; changes are listed from the next post._" in text
+    assert "_Comparison reset: no saved state from an earlier post; client results not compared._" in text
     assert new_state["format"] == digest.FORMAT
 
 
@@ -559,7 +565,7 @@ def test_release_line_change_resets_the_comparison(tmp_path):
     kind, text, _ = run_digest(api, prev)
     golden("digest-release-line.golden.txt", text)
     assert "the test release line changed from tests-bogota-devnet@v2.0.0 to tests-hegota-devnet@v1.0.0" in text
-    assert "→" not in text and "Since" not in text
+    assert "• Stage " not in text and "Since" not in text and "*Last 28 days*:" in text
 
 
 def test_hive_group_change_resets_the_comparison(tmp_path):
@@ -686,7 +692,7 @@ def test_long_text_is_cut_to_fit_slack(tmp_path):
         docs["eips.json"]["eips"] += [eip_row(str(9000 + i), "Considered", behind=[f"{i:08x}" + "0" * 32]) for i in range(40)]
     text = run_digest(live(tmp_path, many), None, digest.NO_STATE)[1]
     assert "*Tests behind spec*: 42 EIPs, 43 commits for test authors to cover, <https://nethermindeth.github.io/eipproof/queue.html|list>" in text
-    assert ("_Left out to fit Slack: failure groups after the first, spec commits after 3, per-EIP tests behind spec; "
+    assert ("_Left out to fit Slack: failure groups after the first, per-EIP tests behind spec; "
             "<https://nethermindeth.github.io/eipproof/|see the site>._") in text
     assert text.splitlines()[-1].startswith("<https://nethermindeth.github.io/eipproof/|eipproof> · ")
 
@@ -699,8 +705,8 @@ def test_saved_state_from_the_old_format_resets_the_comparison(tmp_path, capsys,
     prev.write_text(json.dumps(old))
     cli.main(["digest", "--api", write_api(tmp_path), "--prev", str(prev), "--state-out", str(out)])
     text = capsys.readouterr().out
-    assert "_Comparison reset: the saved state is from an older digest format; changes are listed from the next post._" in text
-    assert "→" not in text
+    assert "_Comparison reset: the saved state is from an older digest format; client results not compared._" in text
+    assert "• Stage " not in text and "*Last 28 days*:" in text
     assert json.loads(out.read_text())["format"] == digest.FORMAT
 
 
@@ -760,12 +766,115 @@ def test_worst_case_keeps_both_limits_protected_lines_and_links(tmp_path):
     assert len(text) <= digest.MAX_RAW and len(digest.visible(text)) <= digest.MAX_VISIBLE
     full = [line for line, _ in digest.body(api, prev, None, 0)]
     protected = [line for line, what in digest.body(api, prev, None, len(digest.DROPS)) if what is None and not line.startswith("_Left out")]
-    assert sum(line.count(", EIP-") + 1 for line in protected if line.startswith("• Stage ")) == 10
+    assert sum(line.count(", EIP-") + 1 for line in protected if line.startswith("• Stage ") and "→" in line) == 10
     assert sum(line.startswith("*<") and "*: " in line for line in protected) == 5
     assert all(line in lines for line in protected)
     assert "*Devnet*: hive images under test: hegota-devnet-1" in lines
-    assert any(line.startswith("_Left out to fit Slack: failure groups after the first") for line in lines)
+    assert any(line.startswith("_Left out to fit Slack: ") and "failure groups" in line for line in lines)
+    assert "*Scheduled*: EIP-8141, EIP-8483, EIP-9100, EIP-9101, EIP-9102, EIP-9103, EIP-9104, EIP-9105, EIP-9106 · <https://nethermindeth.github.io/eipproof/|1 Considered>" in protected
     assert len(digest.LINK.findall(text)) == text.count("<") == text.count(">") == text.count("|")
     assert all(line in full or line.startswith(("_Left out", "*Tests behind spec*:", "_engine failures:_", "• <", "• Stage ")) for line in lines[:-1])
     assert all(len(line) > 40 for line in lines[:-1] if line.startswith("• Stage "))
     assert lines[-1].startswith("<https://nethermindeth.github.io/eipproof/|eipproof> · ")
+
+
+def recent_worst_case(docs):
+    worst_case(docs)
+    for n, row in enumerate(docs["eips.json"]["eips"][:10]):
+        if row["stage_commit"] is None:
+            row["stage_commit"] = {"commit": f"{n:02x}" + "d" * 38, "url": f"{EIPS}/commit/{n:02x}", "subject": "s"}
+        row["stage_commit"]["date"] = f"2026-12-{10 + n:02d}T12:00:00Z"
+        for c in row["spec_commits"]:
+            c["date"] = f"2026-12-{10 + n:02d}T13:00:00Z"
+    docs["releases.json"]["releases"] = [{"tag": "tests-hegota-devnet@v0.0.0", "date": "2026-12-02T09:00:00Z"}] + RELEASES
+
+
+def test_worst_case_reset_keeps_releases_and_stage_moves_within_both_limits(tmp_path):
+    api = live(tmp_path, recent_worst_case)
+    text = run_digest(api, None, digest.NO_STATE)[1]
+    lines = text.splitlines()
+    protected = [line for line, what in digest.body(api, None, digest.NO_STATE, len(digest.DROPS)) if what is None and not line.startswith("_Left out")]
+    full = digest.body(api, None, digest.NO_STATE, 0)
+    stage_lines = [line for line in protected if " by EIP-8081, 2026-12-" in line]
+    assert sum(line.count("EIP-") - 1 for line in stage_lines) == 10
+    assert sum("|EIP-8081 commit>: " in line for line, _ in full) == 10
+    assert sum(line.startswith("• Test releases ") for line in protected) == 1
+    assert sum(line.count("|v") for line, _ in full if line.startswith("• Test releases ")) == 3
+    assert sum(line.startswith("*<") and "*: " in line for line in protected) == 5
+    assert all(line in lines for line in protected)
+    assert any(line.startswith("*Scheduled*: ") for line in lines)
+    assert any(line.startswith("_Left out to fit Slack: ") and "spec commits" in line for line in lines)
+    assert len(digest.LINK.findall(text)) == text.count("<") == text.count(">") == text.count("|")
+    assert sum(1 for line, what in full if what == "spec commits") == digest.MAX_SPEC_COMMITS + 1
+
+
+def window_row(eip, stamp, stage="Scheduled"):
+    row = eip_row(eip, stage, f"{eip}" + "c" * (40 - len(eip)), [f"{eip}" + "b" * (40 - len(eip))], [f"Update EIP-{eip}: x"], stamp, [stamp])
+    row["eels_todo"] = None
+    return row
+
+
+def test_reset_lists_dated_facts_inside_and_at_the_window_edge_only(tmp_path):
+    def dated(docs):
+        docs["eips.json"]["eips"] = [window_row("9001", "2026-12-20T00:00:00Z"), window_row("9002", EDGE),
+                                     window_row("9003", "2026-11-30T23:04:21Z"), window_row("9004", "2026-12-28T23:04:23Z")]
+        docs["releases.json"]["releases"] = [{"tag": "tests-hegota-devnet@v0.3.0", "date": EDGE},
+                                             {"tag": "tests-hegota-devnet@v0.2.0", "date": "2026-11-30T23:04:21Z"},
+                                             {"tag": "tests-hegota-devnet@v0.4.0", "date": "2026-12-29T00:00:00Z"}]
+    text = run_digest(live(tmp_path, dated), None, digest.NO_STATE)[1]
+    lines = text.splitlines()
+    at = lines.index("*Last 28 days*:")
+    assert lines[at + 1] == "• Test releases tests-hegota-devnet: <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v0.3.0|v0.3.0> 2026-11-30"
+    assert lines[at + 2] == f"• 2026-12-20 <{EIPS}/commit/9001cccccc|EIP-8081 commit>: EIP-9001 → Scheduled"
+    assert lines[at + 3] == f"• 2026-11-30 <{EIPS}/commit/9002cccccc|EIP-8081 commit>: EIP-9002 → Scheduled"
+    assert lines[at + 4] == f"• 2026-12-20 EIP-9001 spec: <{EIPS}/commit/9001bbbbbb|Update EIP-9001: x>"
+    assert lines[at + 5] == f"• 2026-11-30 EIP-9002 spec: <{EIPS}/commit/9002bbbbbb|Update EIP-9002: x>"
+    assert lines[at + 6].startswith("*Failed tests*")
+    assert "9003" not in "\n".join(lines[at:at + 6]) and "9004" not in "\n".join(lines[at:at + 6])
+    assert "v0.2.0" not in text and "v0.4.0" not in text
+
+
+def test_reset_without_dated_facts_says_so(tmp_path):
+    def none(docs):
+        docs["eips.json"]["eips"] = [window_row("9003", "2026-11-01T00:00:00Z")]
+        docs["releases.json"]["releases"] = [{"tag": RELEASE, "date": "2026-11-01T00:00:00Z"}]
+    lines = run_digest(live(tmp_path, none), None, digest.NO_STATE)[1].splitlines()
+    at = lines.index("*Last 28 days*:")
+    assert lines[at + 1] == "• no dated changes"
+    assert lines[at - 1] == "_Comparison reset: no saved state from an earlier post; client results not compared._"
+
+
+def test_reset_without_release_dates_in_the_api_says_they_are_missing(tmp_path):
+    def old_api(docs):
+        del docs["releases.json"]["releases"]
+        docs["eips.json"]["eips"] = [window_row("9003", "2026-11-01T00:00:00Z")]
+    lines = run_digest(live(tmp_path, old_api), None, digest.NO_STATE)[1].splitlines()
+    assert lines[lines.index("*Last 28 days*:") + 1] == "_Not in the site API: test releases_"
+    assert "• no dated changes" not in lines
+
+
+def test_reset_is_never_the_quiet_form(tmp_path):
+    def none(docs):
+        docs["releases.json"]["releases"] = []
+        for row in docs["eips.json"]["eips"]:
+            row["spec_commits"], row["stage_commit"] = [], None
+    api = live(tmp_path, none)
+    text = run_digest(api, last_week(api), "the saved state is from an older digest format")[1]
+    assert "No changes since" not in text and "• no dated changes" in text and "*Scheduled*: " in text
+
+
+def test_eip_dropped_from_the_fork_is_a_dated_stage_move_and_leaves_the_scope(tmp_path):
+    def dropped(docs):
+        row = docs["eips.json"]["eips"][3]
+        row["stage_commit"] = {"commit": "d" * 40, "date": "2026-12-27T10:00:00Z", "url": f"{EIPS}/commit/{'d' * 40}", "subject": "s"}
+    lines = run_digest(live(tmp_path, dropped), None, digest.NO_STATE)[1].splitlines()
+    assert f"• 2026-12-27 <{EIPS}/commit/dddddddddd|EIP-8081 commit>: EIP-8565 dropped from the fork" in lines
+    assert "*Scheduled*: EIP-8141, EIP-8483 · <https://nethermindeth.github.io/eipproof/|1 Considered>" in lines
+
+
+def test_scope_line_is_in_a_normal_post_but_not_the_quiet_form(tmp_path):
+    api = live(tmp_path)
+    busy = run_digest(api, busy_prev(api))[1].splitlines()
+    quiet = run_digest(api, last_week(api))[1]
+    assert busy[busy.index("*Scheduled*: EIP-8141, EIP-8483 · <https://nethermindeth.github.io/eipproof/|1 Considered>") + 1].startswith("*Devnet*: ")
+    assert "*Scheduled*" not in quiet and "Last 28 days" not in quiet

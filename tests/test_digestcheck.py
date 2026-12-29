@@ -77,3 +77,65 @@ def test_stage_line_items_are_parsed(monkeypatch):
     m = digestcheck.STAGE.match(line)
     digestcheck.check_stage_line(None, m.group(1), m.group(2), digestcheck.Report())
     assert seen == [("8483", "Considered → Scheduled", "c4f09a4f00"), ("7851", "Considered → Scheduled", None)]
+
+
+META = "## Scheduled for Inclusion\n- EIP-8141\n- EIP-8015\n## Considered for Inclusion\n- EIP-7906\n- EIP-8250\n## Declined for Inclusion\n- EIP-7851\n"
+SNAP_API = {"eips": {"snapshot": "2026-12-28T23:51:04Z", "newest_release": RUN["release"], "eips": []}, "clients": {}}
+RELEASE_URL = "https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v1.0.0"
+
+
+def stub_eips(monkeypatch, meta=META):
+    monkeypatch.setattr(digestcheck.sources, "ensure_repo", lambda *a: "repo")
+    monkeypatch.setattr(digestcheck.sources, "git", lambda repo, *args: meta if args[0] == "show" else "")
+
+
+def test_scope_line_is_checked_against_the_meta_eip(monkeypatch, capsys):
+    stub_eips(monkeypatch)
+    report = digestcheck.Report()
+    digestcheck.check_scope("*Scheduled*: EIP-8015, EIP-8141 · <https://x|2 Considered>\n", report)
+    digestcheck.check_scope("*Scheduled*: EIP-8141 · <https://x|3 Considered>\n", report)
+    out = capsys.readouterr().out
+    assert "ok   scheduled EIPs: digest 8015, 8141, EIP-8081 at master 8015, 8141" in out
+    assert "FAIL scheduled EIPs: digest 8141" in out and "FAIL considered EIPs: digest 3, EIP-8081 at master 2" in out
+    assert report.failures == 2
+
+
+def test_release_dates_are_checked_against_github_releases(monkeypatch, capsys):
+    monkeypatch.setattr(digestcheck, "github_releases", lambda: {"tests-hegota-devnet@v1.0.0": {"created_at": "2026-12-21T23:56:22Z", "published_at": "2026-12-22T00:49:49Z"}})
+    span = digest.window(SNAP_API)
+    report = digestcheck.Report()
+    shown = digestcheck.check_recent_releases("tests-hegota-devnet", f"<{RELEASE_URL}|v1.0.0> 2026-12-21 · v0.9.0 2026-12-20 · v1.0.0 2026-12-22", span, report)
+    out = capsys.readouterr().out
+    assert shown == {"tests-hegota-devnet@v1.0.0", "tests-hegota-devnet@v0.9.0"}
+    assert "ok   release tests-hegota-devnet@v1.0.0: digest 2026-12-21" in out and "ok   release tests-hegota-devnet@v1.0.0 link" in out
+    assert "FAIL release tests-hegota-devnet@v0.9.0" in out and "FAIL release tests-hegota-devnet@v1.0.0: digest 2026-12-22" in out
+    assert report.failures == 2
+
+
+def test_dated_section_compares_with_primary_sources_and_rejects_unknown_lines(monkeypatch, capsys):
+    stub_eips(monkeypatch)
+    monkeypatch.setattr(digestcheck, "github_releases", lambda: {"tests-hegota-devnet@v1.0.0": {"created_at": "2026-12-21T23:56:22Z", "published_at": "x"},
+                                                                 "tests-hegota-devnet@v0.1.0": {"created_at": "2026-12-11T20:00:23Z", "published_at": "x"}})
+    monkeypatch.setattr(digestcheck, "last_stage_change", lambda repo, eip: ("c4f09a4fa8" + "0" * 30, digest.parse_time("2026-12-11T10:12:48Z")))
+    api = {**SNAP_API, "eips": {**SNAP_API["eips"], "eips": [{"eip": "8141"}, {"eip": "8015"}]}}
+    text = ("*Last 28 days*:\n"
+            f"• Test releases tests-hegota-devnet: <{RELEASE_URL}|v1.0.0> 2026-12-21\n"
+            "• 2026-12-11 <https://github.com/ethereum/EIPs/commit/c4f09a4fa8|EIP-8081 commit>: EIP-8015, EIP-8141 → Scheduled\n"
+            "• Reth fixed 5 tests\n"
+            "*Failed tests*, newest hive run of each simulator, on v1.0.0:\n")
+    report = digestcheck.Report()
+    digestcheck.check_recent(text, api, report)
+    out = capsys.readouterr().out
+    assert "ok   EIP-8015 stage move" in out and "ok   EIP-8141 stage move" in out and "ok   stage moves in window" in out
+    assert "FAIL dated change: unrecognised line '• Reth fixed 5 tests'" in out
+    assert "FAIL test releases in window: digest ['tests-hegota-devnet@v1.0.0'], GitHub releases ['tests-hegota-devnet@v0.1.0', 'tests-hegota-devnet@v1.0.0']" in out
+    assert report.failures == 2
+
+
+def test_new_line_types_are_recognised_and_a_stray_number_is_not():
+    report = digestcheck.Report()
+    lines = ["*Last 28 days*:", "• 2026-12-26 EIP-8483 spec: <https://github.com/ethereum/EIPs/commit/7107043e22|Update EIP-8483: x>",
+             "• EIP-8565 dropped from the fork by EIP-8081, 2026-12-13", "• Test releases tests-hegota-devnet: v1.0.0 2026-12-21",
+             "*Scheduled*: EIP-8141 · <https://x|19 Considered>", "• Stage commits: <https://github.com/ethereum/EIPs/commits/master/EIPS/eip-8081.md|EIP-8081 log>"]
+    digestcheck.check_unrecognised("\n".join(lines) + "\n*Scheduled*: EIP-8141 and 3 more\n", report)
+    assert report.failures == 1

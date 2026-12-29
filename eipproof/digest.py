@@ -16,7 +16,8 @@ MAX_RAW = 3900
 MAX_GROUPS = 3
 MAX_SPEC_COMMITS = 6
 FEW_SPEC_COMMITS = 3
-DROPS = ("failure groups after the first", f"spec commits after {FEW_SPEC_COMMITS}", "per-EIP tests behind spec", "stage commit links")
+DROPS = ("failure groups after the first", f"spec commits after {FEW_SPEC_COMMITS}", "per-EIP tests behind spec", "stage commit links", "release links")
+WHOLE = {"failure groups": DROPS[0], "spec commits": DROPS[1], "tests behind spec": DROPS[2]}
 LINK = re.compile(r"<[^|>]+\|([^>]+)>")
 MAX_AGE = timedelta(hours=24)
 MAX_AHEAD = timedelta(hours=1)
@@ -27,6 +28,10 @@ SPEC_PRS_SOURCE = "spec-prs"
 STATE_KEYS = {"format": int, "snapshot": str, "newest_release": str, "stages": dict, "results": dict, "behind": dict, "pending": list}
 DEVNET_TAG = re.compile(r"^(.+?-devnet-\d+)")
 NO_STATE = "no saved state from an earlier post"
+WINDOW_DAYS = 28
+SCOPE_STAGE = "Scheduled"
+COUNTED_STAGE = "Considered"
+DROPPED = "dropped from the fork"
 
 
 def fetch(src, rel):
@@ -488,15 +493,19 @@ def meta_log(api):
     return f"{config.GITHUB}/{config.EIPS_REPO}/commits/{config.EIPS_BRANCH}/EIPS/eip-{meta_eip(api)}.md"
 
 
+def stage_log_line(api):
+    return f'• Stage commits: {link(meta_log(api), f"EIP-{meta_eip(api)} log")}'
+
+
 def stage_changes(api, prev, now, per_commit=True):
-    lines = []
+    lines, linked = [], False
     for move, eips in stage_moves(prev, now).items():
-        if not per_commit and any(stage_url(api, e) for e in eips):
-            lines.append(f'• Stage {escape(move)}, see {link(meta_log(api), f"EIP-{meta_eip(api)} log")}: {", ".join(f"EIP-{e}" for e in eips)}')
-            continue
-        by = f", by EIP-{meta_eip(api)} commit" if any(stage_url(api, e) for e in eips) else ""
-        lines.append(f'• Stage {escape(move)}{by}: {", ".join(stage_eip(api, e) for e in eips)}')
-    return lines
+        has_commit = any(stage_url(api, e) for e in eips)
+        linked = linked or has_commit
+        by = f", by EIP-{meta_eip(api)} commit" if has_commit else ""
+        names = (stage_eip(api, e) if per_commit else f"EIP-{e}" for e in eips)
+        lines.append(f'• Stage {escape(move)}{by}: {", ".join(names)}')
+    return lines + ([stage_log_line(api)] if linked and not per_commit else [])
 
 
 def compared(prev_run, run):
@@ -562,7 +571,113 @@ def since(prev):
 
 
 def reset_line(reason):
-    return f"_Comparison reset: {escape(reason)}; changes are listed from the next post._"
+    return f"_Comparison reset: {escape(reason)}; client results not compared._"
+
+
+def window(api):
+    end = parse_time(api["eips"]["snapshot"])
+    return end - timedelta(days=WINDOW_DAYS), end
+
+
+def dated(stamp, span):
+    try:
+        return span[0] <= parse_time(stamp) <= span[1]
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def api_releases(api):
+    doc = api.get("releases")
+    found = doc.get("releases") if isinstance(doc, dict) else None
+    return found if isinstance(found, list) else None
+
+
+def release_part(tag, stamp, linked):
+    name = release_short(tag)
+    return f'{link(release_url(tag), name) if linked else escape(name)} {day(stamp)}'
+
+
+def recent_releases(api, span, linked=True):
+    rows = [r for r in api_releases(api) or [] if isinstance(r, dict) and r.get("tag") and dated(r.get("date"), span)]
+    rows.sort(key=lambda r: (parse_time(r["date"]), r["tag"]), reverse=True)
+    lines = {}
+    for r in rows:
+        lines.setdefault(release_line(r["tag"]), []).append(release_part(r["tag"], r["date"], linked))
+    return [f'• Test releases {escape(name)}: {" · ".join(parts)}' for name, parts in lines.items()]
+
+
+def stage_word(row):
+    return (row.get("stage") or [DROPPED])[0]
+
+
+def recent_stage_commits(api, span):
+    found = {}
+    for row in api["eips"]["eips"]:
+        commit = row.get("stage_commit")
+        if isinstance(commit, dict) and re.fullmatch(r"[0-9a-f]{12,40}", str(commit.get("commit") or "")) and dated(commit.get("date"), span):
+            found.setdefault((parse_time(commit["date"]), commit["commit"]), {}).setdefault(stage_word(row), []).append(row["eip"])
+    return sorted(found.items(), reverse=True)
+
+
+def stage_group(stage, eips):
+    names = ", ".join(f"EIP-{e}" for e in sorted(eips, key=eip_key))
+    return f"{names} {DROPPED}" if stage == DROPPED else f"{names} → {stage}"
+
+
+def recent_stage_moves(api, span, per_commit=True):
+    found = recent_stage_commits(api, span)
+    if not per_commit:
+        return stage_moves_by_stage(api, found)
+    return [f'• {day(when.isoformat())} {link(commit_link(sha), f"EIP-{meta_eip(api)} commit")}: '
+            f'{"; ".join(stage_group(stage, eips) for stage, eips in sorted(moves.items()))}'
+            for (when, sha), moves in found]
+
+
+def stage_moves_by_stage(api, found):
+    by_stage = {}
+    for (when, _), moves in found:
+        for stage, eips in moves.items():
+            by_stage.setdefault(stage, []).extend((when, e) for e in eips)
+    return [f'• {stage_group(stage, [e for _, e in rows])} by EIP-{meta_eip(api)}, {day_span(rows)}' for stage, rows in sorted(by_stage.items())]
+
+
+def day_span(rows):
+    days = sorted({when.strftime("%Y-%m-%d") for when, _ in rows})
+    return days[0] if len(days) == 1 else f"{days[0]} to {days[-1]}"
+
+
+def recent_spec_commits(api, span, limit):
+    rows = [(parse_time(c["date"]), e["eip"], c) for e in api["eips"]["eips"] for c in e.get("spec_commits") or []
+            if isinstance(c, dict) and re.fullmatch(r"[0-9a-f]{12,40}", str(c.get("commit") or "")) and dated(c.get("date"), span)]
+    rows.sort(key=lambda r: (r[0], eip_key(r[1]), r[2]["commit"]), reverse=True)
+    lines = [f'• {day(c["date"])} EIP-{eip} spec: {link(commit_link(c["commit"]), c.get("subject") or "commit " + c["commit"][:8])}'
+             for _, eip, c in rows]
+    if len(lines) > limit:
+        lines = lines[:limit] + [f'• {link(config.SITE_ROOT + "/changes.html", plural(len(lines) - limit, "more spec commit"))}']
+    return lines
+
+
+def missing_facts(api):
+    rows = api["eips"]["eips"]
+    missing = ["test releases"] if api_releases(api) is None else []
+    missing += ["stage commits"] if not any("stage_commit" in r for r in rows) else []
+    return missing + (["spec commits"] if not any("spec_commits" in r for r in rows) else [])
+
+
+def recent_lines(api, spec_limit=MAX_SPEC_COMMITS, per_commit=True, release_links=True):
+    span = window(api)
+    facts = kept(recent_releases(api, span, release_links) + recent_stage_moves(api, span, per_commit)) + loose(recent_spec_commits(api, span, spec_limit), "spec commits")
+    missing = missing_facts(api)
+    notes = kept([f'_Not in the site API: {", ".join(missing)}_'] if missing else [] if facts else ["• no dated changes"])
+    return kept([f"*Last {WINDOW_DAYS} days*:"]) + facts + notes
+
+
+def scope_line(api):
+    rows = api["eips"]["eips"]
+    scheduled = sorted((r["eip"] for r in rows if (r.get("stage") or [None])[0] == SCOPE_STAGE), key=eip_key)
+    counted = sum(1 for r in rows if (r.get("stage") or [None])[0] == COUNTED_STAGE)
+    names = ", ".join(f"EIP-{e}" for e in scheduled) or "none"
+    return f'*{SCOPE_STAGE}*: {names} · {link(config.SITE_ROOT + "/", f"{counted} {COUNTED_STAGE}")}'
 
 
 def failing_line(api):
@@ -578,25 +693,35 @@ def quiet_text(api, prev):
     return lines_text([title(api), f'No changes since {day(prev["snapshot"])}.', failing_line(api)])
 
 
-def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True):
+def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True, release_links=True):
     reason = reason or (NO_STATE if prev is None else reset_reason(prev, state(api)))
     if reason:
-        return kept([reset_line(reason)]), False
+        return kept([reset_line(reason)]) + recent_lines(api, spec_limit, per_commit, release_links), False
     lines = change_lines(api, prev, state(api), spec_limit=spec_limit, per_commit=per_commit)
     return kept([since(prev) + ":"]) + lines, not lines
 
 
-def dropped_line(level, cut=()):
-    what = ", ".join(DROPS[:level] + tuple(cut))
+def dropped_line(drops):
+    covered = {WHOLE.get(d) for d in drops}
+    what = ", ".join(d for d in drops if d not in covered)
     return f'_Left out to fit Slack: {what}; {link(config.SITE_ROOT + "/", "see the site")}._'
 
 
-def body(api, prev, reason, level):
-    changed = what_changed(api, prev, reason, FEW_SPEC_COMMITS if level >= 2 else MAX_SPEC_COMMITS, level < 4)[0]
+def detail(api, prev, reason, level):
+    changed = what_changed(api, prev, reason, FEW_SPEC_COMMITS if level >= 2 else MAX_SPEC_COMMITS, level < 4, level < 5)[0]
     behind = behind_summary(api) if level >= 3 else behind_lines(api)
-    lines = (kept(title_lines(api)) + changed + client_lines(api, 1 if level else MAX_GROUPS) + loose(reproduce_line(api), "reproduce line")
-             + loose(behind, "tests behind spec") + devnet_lines(api))
-    return lines + kept([dropped_line(level)] if level else [])
+    return (kept(title_lines(api)) + changed + client_lines(api, 1 if level else MAX_GROUPS) + loose(reproduce_line(api), "reproduce line")
+            + loose(behind, "tests behind spec") + kept([scope_line(api)]) + devnet_lines(api))
+
+
+def applied_drops(api, prev, reason, level):
+    texts = [[line for line, _ in detail(api, prev, reason, n)] for n in range(level + 1)]
+    return tuple(DROPS[n] for n in range(level) if texts[n + 1] != texts[n])
+
+
+def body(api, prev, reason, level):
+    drops = applied_drops(api, prev, reason, level)
+    return detail(api, prev, reason, level) + kept([dropped_line(drops)] if drops else [])
 
 
 def render(api, prev=None, spec_prs_failure=None, reason=None):
@@ -607,7 +732,7 @@ def render(api, prev=None, spec_prs_failure=None, reason=None):
         lines = body(api, prev, reason, level)
         if fits(assembled(lines, last)):
             return assembled(lines, last)
-    return trimmed(lines[:-1], last)
+    return trimmed(detail(api, prev, reason, len(DROPS)), last, applied_drops(api, prev, reason, len(DROPS)))
 
 
 def lines_text(lines):
@@ -626,8 +751,8 @@ def assembled(lines, last):
     return lines_text([line for line, _ in lines] + [last])
 
 
-def trimmed(lines, last):
-    cut = []
+def trimmed(lines, last, drops=()):
+    cut = list(drops)
     while not fits(assembled(lines + cut_note(cut), last)) and any(what for _, what in lines):
         lines, what = without_last_loose(lines)
         cut = cut if what in cut else cut + [what]
@@ -635,7 +760,7 @@ def trimmed(lines, last):
 
 
 def cut_note(cut):
-    return kept([dropped_line(len(DROPS), tuple(cut))]) if cut else []
+    return kept([dropped_line(tuple(cut))]) if cut else []
 
 
 def without_last_loose(lines):
