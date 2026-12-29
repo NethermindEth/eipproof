@@ -500,7 +500,7 @@ mark{background:#fdf0c4;color:inherit;border-radius:3px;padding:0 2px}
 .erow{display:grid;grid-template-columns:48px 1fr 160px;gap:8px;align-items:center;padding:4px 8px}
 .erow+.erow{border-top:1px solid var(--bd)}
 .erow .chip{min-width:0}
-.q{border:1px solid var(--bd);border-radius:var(--r);padding:8px 12px;margin:8px 0;font-size:13px}
+.q{border:1px solid var(--bd);border-radius:var(--r);padding:8px 12px;margin:8px 0;font-size:13px;overflow-wrap:anywhere}
 .q .k{font-weight:600}.q .k.bad{color:var(--bad)}.q .k.warn{color:var(--warn)}.q .k.stale{color:var(--stale)}.q .k.none{color:var(--mut)}
 .q .act{float:right;margin:0 0 6px 8px;padding:2px 10px;border-radius:999px;background:var(--ink);color:#fff;text-decoration:none;font-size:12px}
 .rev{padding:6px 0;border-top:1px solid var(--bd);font-size:13px}
