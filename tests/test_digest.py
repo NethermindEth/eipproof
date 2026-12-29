@@ -1429,3 +1429,16 @@ def test_old_format_and_hive_warning_start_without_a_result_baseline(tmp_path):
     assert "• Besu engine:" not in recovered["preview"] and recovered["state"] == digest.state(api)
     now = advance_week(api, 20, 1)
     assert "• Besu engine: 53 → 20 failed" in digest.post(api, recovered["state"], now)["preview"]
+
+
+@pytest.mark.parametrize("limit, missing", [(1350, "Geth/Reth"), (1420, "Geth")])
+def test_group_trimming_keeps_most_engine_failures_and_names_missing_clients(tmp_path, monkeypatch, limit, missing):
+    api = live(tmp_path)
+    monkeypatch.setattr(digest, "MAX_VISIBLE", limit)
+    found = digest.post(api, None, NOW_LIVE)
+    for text in (found["preview"], found["fallback"]["text"]):
+        assert "test_fork_transition_excess_blob_gas_post_blob_genesis" in text
+        assert ("test_bal_invalid_ordering" in text) == (missing == "Geth")
+        assert "test_invalid_tx_fields" not in text
+        assert f"failure groups for {missing};" in text
+        assert len(digest.visible(text)) <= limit

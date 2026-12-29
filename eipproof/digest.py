@@ -802,9 +802,12 @@ def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True
     return [], kept([heading + ":"]) + (lines or kept(["• See current results below."])), quiet
 
 
-def dropped_line(drops):
+def dropped_line(drops, missing_groups=()):
     covered = {WHOLE.get(d) for d in drops}
-    what = ", ".join(d for d in drops if d not in covered)
+    names = [d for d in drops if d not in covered]
+    if missing_groups:
+        names[names.index("failure groups")] = "failure groups for " + "/".join(missing_groups)
+    what = ", ".join(names)
     return f'_Left out to fit Slack: {what}; {link(config.SITE_ROOT + "/", "see the site")}._'
 
 
@@ -841,7 +844,7 @@ def compose(api, prev, spec_prs_failure, reason, fit, levels):
             return lines
     drops = applied_drops(api, prev, reason, levels)
     for compact in range(3):
-        lines = trimmed(detail(api, prev, reason, levels, compact), last, fit, drops)
+        lines = trimmed(api, detail(api, prev, reason, levels, compact), last, fit, drops)
         if fit(lines):
             return lines
     period = f"in the last {WINDOW_DAYS} days" if note else f'since {day(prev["snapshot"])}'
@@ -901,24 +904,34 @@ def blocks_fit(api):
     return lambda lines: line_limits(lines) and len(visible(preview(blocks(header_text(api), lines)))) <= MAX_VISIBLE
 
 
-def trimmed(lines, last, fit, drops=()):
+def engine_failures(api, client):
+    return next((run["fails"] for sim, run in client_runs(api, client) if sim_name(sim) == "engine" and run and failing(run)), 0)
+
+
+def trimmed(api, lines, last, fit, drops=()):
     cut = list(drops)
-    while not fit(lines + cut_note(cut) + last) and any(what for _, what, _ in lines):
-        lines, what = without_last_loose(lines)
-        cut = cut if what in cut else cut + [what]
+    missing = []
     result = lines + cut_note(cut) + last
+    while not fit(result) and any(what for _, what, _ in lines):
+        at = max(i for i, (_, what, _) in enumerate(lines) if what)
+        what = lines[at][1]
+        if what == "failure groups":
+            groups = {i: topic.removeprefix("client ") for i, (_, kind, topic) in enumerate(lines) if kind == what}
+            at = min(groups, key=lambda i: engine_failures(api, groups[i]))
+            missing.append(label(groups[at]))
+            if len(groups) == 1:
+                missing.clear()
+        lines = lines[:at] + lines[at + 1:]
+        if what not in cut:
+            cut.append(what)
+        result = lines + cut_note(cut, missing) + last
     if not fit(result) and fit is text_fits:
         return [(LINK.sub(r"\1", line) if line.startswith("*<") else line, what, topic) for line, what, topic in result]
     return result
 
 
-def cut_note(cut):
-    return on("notes", kept([dropped_line(tuple(cut))])) if cut else []
-
-
-def without_last_loose(lines):
-    at = max(i for i, (_, what, _) in enumerate(lines) if what)
-    return lines[:at] + lines[at + 1:], lines[at][1]
+def cut_note(cut, missing_groups=()):
+    return on("notes", kept([dropped_line(cut, missing_groups)])) if cut else []
 
 
 def header_text(api, suffix=None):
