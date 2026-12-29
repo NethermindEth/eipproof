@@ -10,7 +10,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from . import config, runstate, sources
+from . import config, runstate, sources, upstream
 from .chain import release_short
 
 FORMAT = 2
@@ -41,6 +41,7 @@ MAX_BLOCKS = 50
 MAX_CONTEXT_ELEMENTS = 10
 LINK_DROPS = 4
 WINDOW_DAYS = 28
+ALL_TIME = (datetime.min.replace(tzinfo=timezone.utc), datetime.max.replace(tzinfo=timezone.utc))
 SCOPE_STAGE = runstate.SCOPE_STAGE
 COUNTED_STAGE = "Considered"
 NO_MOVES = "_Fork stage moves could not be read._"
@@ -174,6 +175,20 @@ def unavailable_reason(api, now):
     if not eips["newest_release"]:
         return "eips.json names no newest test release"
     return None
+
+
+def release_unconfirmed(api):
+    skipped = api["status"].get("source_checks_skipped") if isinstance(api.get("status"), dict) else None
+    reasons = ["the check for newer test release lines could not run"] if isinstance(skipped, list) and any(
+        isinstance(s, dict) and s.get("url") == upstream.RELEASE_LINES_URL for s in skipped) else []
+    if api.get("release_tag_unchecked"):
+        reasons.append(f'the {api["eips"]["newest_release"]} tag lookup failed')
+    return reasons
+
+
+def release_unconfirmed_lines(api):
+    reasons = release_unconfirmed(api)
+    return on("warning", kept([f':warning: The newest test release could not be confirmed: {escape("; ".join(reasons))}.'])) if reasons else []
 
 
 def mode(api, now):
@@ -612,21 +627,34 @@ def subject_of(api, eip, commit):
     return next((r for r in rows if r.get("commit") == commit), None)
 
 
+def eip_with_stage(api, eip):
+    stage = ((eip_rows(api).get(eip) or {}).get("stage") or [None])[0]
+    return f"EIP-{eip} ({stage})" if stage and stage not in (SCOPE_STAGE, COUNTED_STAGE) else f"EIP-{eip}"
+
+
+def untested_heading(api, eips, since_last_post=False):
+    tests = f'tests {release_short(api["eips"]["newest_release"])}'
+    names = ", ".join(eip_with_stage(api, e) for e in sorted(set(eips), key=eip_key))
+    return f'*{"New spec" if since_last_post else "Spec"} commits not in {escape(tests)}*: {escape(names)}'
+
+
+def untested_section(api, eips, lines, limit, since_last_post=False):
+    if not lines:
+        return []
+    if len(lines) > limit:
+        lines = lines[:limit] + [f'• {link(config.SITE_ROOT + "/changes.html", plural(len(lines) - limit, "more spec commit"))}']
+    return kept([untested_heading(api, eips, since_last_post)]) + loose(lines, "spec commits")
+
+
 def spec_commit_line(api, eip, commit):
     row = subject_of(api, eip, commit) or {}
     url = commit_link(commit)
-    return f'• EIP-{eip} spec: {link(url, row.get("subject") or "commit " + commit[:8])}'
+    return f'• {escape(eip_with_stage(api, eip))} spec: {link(url, row.get("subject") or "commit " + commit[:8])}'
 
 
 def spec_changes(api, prev, now, limit=MAX_SPEC_COMMITS):
-    lines = []
-    for eip in sorted(now["behind"], key=eip_key):
-        seen = set(prev["behind"].get(eip) or [])
-        lines += [spec_commit_line(api, eip, c) for c in now["behind"][eip] if c not in seen]
-    if len(lines) > limit:
-        more = len(lines) - limit
-        lines = lines[:limit] + [f'• {link(config.SITE_ROOT + "/changes.html", plural(more, "more spec commit"))}']
-    return lines
+    new = [(eip, c) for eip in sorted(now["behind"], key=eip_key) for c in now["behind"][eip] if c not in set(prev["behind"].get(eip) or [])]
+    return untested_section(api, [eip for eip, _ in new], [spec_commit_line(api, eip, c) for eip, c in new], limit, since_last_post=True)
 
 
 def compact_results(lines, compact, change_label="more failures"):
@@ -649,7 +677,7 @@ def change_lines(api, prev, now, with_tests=True, spec_limit=MAX_SPEC_COMMITS, p
     found = result_changes(prev, now) if not hive_warning(api) else {"worse": [], "better": [], "coverage": []}
     results = compact_results(found["worse"], compact) + compact_results(found["coverage"], compact, "test count changed")
     return (kept(release_change(prev, now) + stage_changes(api, prev, now, per_commit) + results)
-            + loose(found["better"], "better results") + loose(spec_changes(api, prev, now, spec_limit), "spec commits"))
+            + loose(found["better"], "better results"))
 
 
 def since(prev):
@@ -682,17 +710,21 @@ def api_releases(api):
     return found if isinstance(found, list) else None
 
 
+def published(row):
+    return row.get("published") if dated(row.get("published"), ALL_TIME) else None
+
+
 def release_part(tag, stamp, linked):
     name = release_short(tag)
     return f'{link(release_url(tag), name) if linked else escape(name)} {day(stamp)}'
 
 
 def recent_releases(api, span, linked=True):
-    rows = [r for r in api_releases(api) or [] if isinstance(r, dict) and r.get("tag") and dated(r.get("date"), span)]
-    rows.sort(key=lambda r: (parse_time(r["date"]), r["tag"]), reverse=True)
+    rows = [r for r in api_releases(api) or [] if isinstance(r, dict) and r.get("tag") and dated(published(r), span)]
+    rows.sort(key=lambda r: (parse_time(r["published"]), r["tag"]), reverse=True)
     lines = {}
     for r in rows:
-        lines.setdefault(release_line(r["tag"]), []).append(release_part(r["tag"], r["date"], linked))
+        lines.setdefault(release_line(r["tag"]), []).append(release_part(r["tag"], r["published"], linked))
     return [f'• Test releases {escape(name)}: {" · ".join(parts)}' for name, parts in lines.items()]
 
 
@@ -717,15 +749,13 @@ def recent_stage_moves(api, span, per_commit=True):
     return lines
 
 
-def recent_spec_commits(api, span, limit):
+def untested_spec_commits(api, limit):
     rows = [(parse_time(c["date"]), e["eip"], c) for e in api["eips"]["eips"] for c in e.get("spec_commits") or []
-            if isinstance(c, dict) and re.fullmatch(r"[0-9a-f]{12,40}", str(c.get("commit") or "")) and dated(c.get("date"), span)]
+            if isinstance(c, dict) and re.fullmatch(r"[0-9a-f]{12,40}", str(c.get("commit") or "")) and dated(c.get("date"), ALL_TIME)]
     rows.sort(key=lambda r: (r[0], eip_key(r[1]), r[2]["commit"]), reverse=True)
-    lines = [f'• {day(c["date"])} EIP-{eip} spec: {link(commit_link(c["commit"]), c.get("subject") or "commit " + c["commit"][:8])}'
+    lines = [f'• {day(c["date"])} {escape(eip_with_stage(api, eip))} spec: {link(commit_link(c["commit"]), c.get("subject") or "commit " + c["commit"][:8])}'
              for _, eip, c in rows]
-    if len(lines) > limit:
-        lines = lines[:limit] + [f'• {link(config.SITE_ROOT + "/changes.html", plural(len(lines) - limit, "more spec commit"))}']
-    return lines
+    return untested_section(api, [eip for _, eip, _ in rows], lines, limit)
 
 
 def release_warning(api):
@@ -734,17 +764,20 @@ def release_warning(api):
 
 def missing_facts(api):
     rows = api["eips"]["eips"]
-    missing = ["test releases"] if api_releases(api) is None and not api.get("release_error") else []
+    releases = api_releases(api)
+    missing = ["test releases"] if releases is None and not api.get("release_error") else []
+    if releases and not all(isinstance(r, dict) and published(r) for r in releases):
+        missing.append("test release publish dates")
     return missing + (["spec commits"] if not any("spec_commits" in r for r in rows) else [])
 
 
 def recent_lines(api, spec_limit=MAX_SPEC_COMMITS, per_commit=True, release_links=True):
     span = window(api)
-    facts = kept(recent_releases(api, span, release_links) + recent_stage_moves(api, span, per_commit)) + loose(recent_spec_commits(api, span, spec_limit), "spec commits")
+    facts = kept(recent_releases(api, span, release_links) + recent_stage_moves(api, span, per_commit))
     missing = missing_facts(api)
     facts += release_warning(api)
     notes = kept([f'_Not in the site API: {", ".join(missing)}_'] if missing else [] if facts else ["• no dated changes"])
-    return kept([f"*Last {WINDOW_DAYS} days*:"]) + facts + notes
+    return kept([f"*Last {WINDOW_DAYS} days*:"]) + facts + notes + untested_spec_commits(api, spec_limit)
 
 
 def scope_line(api):
@@ -762,14 +795,15 @@ def what_changed(api, prev, reason, spec_limit=MAX_SPEC_COMMITS, per_commit=True
     now = state(api)
     lines = change_lines(api, prev, now, spec_limit=spec_limit, per_commit=per_commit, compact=compact)
     lines += release_warning(api)
+    untested = spec_changes(api, prev, now, spec_limit)
     if not prev["results"] and not hive_warning(api):
         lines += kept([NO_RESULT_BASELINE])
     heading = since(prev)
     if prev.get("results_snapshot") and not hive_warning(api):
         heading += f' (client results since {day(prev["results_snapshot"])})'
-    quiet = (not prev.get("results_snapshot") and not lines and full_results(api) and not source_problems(api)
+    quiet = (not prev.get("results_snapshot") and not lines and not untested and full_results(api) and not source_problems(api)
              and all(prev[k] == now[k] for k in ("results", "pending", "behind", "stages")))
-    return [], kept([heading + ":"]) + (lines or kept(["• See current results below."])), quiet
+    return [], kept([heading + ":"]) + (lines or kept(["• See current results below."])) + untested, quiet
 
 
 def dropped_line(drops, missing_groups=()):
@@ -785,7 +819,7 @@ def detail(api, prev, reason, level, compact=0):
     note, changed, _ = what_changed(api, prev, reason, FEW_SPEC_COMMITS if level >= 2 else MAX_SPEC_COMMITS, level < 4, level < 5, compact)
     behind = behind_summary(api) if level >= 3 else behind_lines(api)
     title_line, release = title_lines(api)
-    return (on("title", kept([title_line])) + on("changes", kept([release])) + on("notes", note) + on("changes", changed)
+    return (on("title", kept([title_line])) + on("changes", kept([release])) + release_unconfirmed_lines(api) + on("notes", note) + on("changes", changed)
             + client_lines(api, 1 if level else MAX_GROUPS, level < 6) + on("behind", loose(behind, "tests behind spec"))
             + on("scope", kept([scope_line(api)]) + devnet_lines(api, level < 7)))
 
@@ -843,7 +877,8 @@ def render_blocks(api, prev=None, spec_prs_failure=None, reason=None):
 
 
 def quiet_lines(api, prev):
-    return on("title", kept([title(api)])) + on("changes", kept([f'No changes since {day(prev["snapshot"])}.'])) + client_lines(api, 0, False)
+    return (on("title", kept([title(api)])) + release_unconfirmed_lines(api) + on("changes", kept([f'No changes since {day(prev["snapshot"])}.']))
+            + client_lines(api, 0, False))
 
 
 def texts_of(lines):
@@ -994,7 +1029,7 @@ def partial_lines(api, prev, reason=None):
         changed, note = recent_stage_moves(api, window(api)), [reset_line(reason)]
     else:
         changed, note = [since(prev) + ":"] + ([line for line, _ in change_lines(api, prev, now, with_tests=False)] or ["• no stage changes"]), []
-    return (on("title", kept([title(api)])) + on("warning", kept(warning)) + on("notes", kept(note)) + on("changes", kept(changed))
+    return (on("title", kept([title(api)])) + on("warning", kept(warning)) + release_unconfirmed_lines(api) + on("notes", kept(note)) + on("changes", kept(changed))
             + on("notes", kept([footer(api, spec_prs_problem(api))])))
 
 
@@ -1076,8 +1111,11 @@ def post(api, prev, now, reason=None, check_release=False, dry_run=False):
             if prev and not dry_run and parse_time(prev["snapshot"]) >= parse_time(api["eips"]["snapshot"]):
                 return {"kind": "already-posted", "state": None, "preview": "Snapshot already posted.\n"}
             tag = api["eips"]["newest_release"]
-            if check_release and tag_missing(tag):
+            found = tag_found(tag) if check_release else True
+            if found is False:
                 return failed_post(f"execution-specs release tag {tag} not found (HTTP 404)")
+            if found is None:
+                api = {**api, "release_tag_unchecked": True}
         return compose_post(api, prev, now, reason)
     except Exception:
         traceback.print_exc()
@@ -1116,6 +1154,8 @@ def notification(api, kind, prev, now, reason=None):
     if kind == "partial" and source_problems(api) and not only_spec_prs_failed(api):
         names = ", ".join(escape(p["source"]) for p in source_problems(api))
         return " · ".join(parts + [f":warning: test results left out, a source failed: {names}"])
+    if release_unconfirmed(api):
+        parts.append(":warning: newest test release not confirmed")
     if what_changed(api, prev, reason)[2]:
         parts.append(f'no changes since {day(prev["snapshot"])}')
     if warning := hive_warning(api):
@@ -1179,14 +1219,15 @@ def github_json(path):
         raise OSError(f"GET {url} after three attempts: {sources.failure_text(exc)}") from exc
 
 
-def tag_missing(tag):
+def tag_found(tag):
     try:
         github_json(f"git/ref/tags/{quote(tag, safe='')}")
     except urllib.error.HTTPError:
-        return True
+        return False
     except OSError as exc:
         print(f"::warning title=release tag::could not check execution-specs tag: {exc}", file=sys.stderr)
-    return False
+        return None
+    return True
 
 
 def main(args):

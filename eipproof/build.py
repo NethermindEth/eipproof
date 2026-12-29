@@ -234,12 +234,22 @@ def suite_url(row):
     return f"{config.HIVE}/suite.html?" + urlencode({"suiteid": row["fileName"], "suitename": row["name"]})
 
 
-def release_list(eels_repo, tags):
+def release_list(eels_repo, tags, published):
     out = []
     for t in sorted(tags, key=index.release_key, reverse=True):
         commit, date = sources.git(eels_repo, "log", "-1", "--format=%H%x09%cI", t).strip().split("\t")
-        out.append({"tag": t, "commit": commit, "date": date, "url": release_url(t)})
+        out.append({"tag": t, "commit": commit, "date": date, "published": published.get(t), "url": release_url(t)})
     return out
+
+
+def published_dates():
+    found = {}
+    for page in range(1, 11):
+        rows = sources.gh_api(f"repos/{config.EELS_REPO}/releases?per_page=100&page={page}")
+        found.update({r["tag_name"]: r.get("published_at") for r in rows})
+        if len(rows) < 100:
+            return found
+    return found
 
 
 def run_release(sim_log):
@@ -410,6 +420,7 @@ def snapshot(out_dir, log=print, data_dir=None):
         if eip in specs["eips"]:
             specs["eips"][eip]["stage_commit"] = commit
     notes = guarded_extra("release notes", lambda: release_notes(tag), log, None)
+    published = guarded_extra("release publish dates", published_dates, log, {})
     try:
         divergence = diverge.collect(eips_repo, log)
     except Exception as e:
@@ -422,7 +433,7 @@ def snapshot(out_dir, log=print, data_dir=None):
         "name": config.NAME, "fork": config.FORK,
         "taken_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "newest_release": tag, "release_commit": specs["tag_commit"], "release_date": specs["tag_date"],
-        "release_url": release_url(tag), "releases": release_list(eels_repo, tags), "hive_runs": history,
+        "release_published": published.get(tag), "release_url": release_url(tag), "releases": release_list(eels_repo, tags, published), "hive_runs": history,
         "simulator_runs": sim_runs, "release_notes": notes, "stage_moves": moves,
         "listing_url": f"{config.HIVE}/listing.jsonl", "listing_rows": len(listing),
         "meta": {"eip": config.META_EIP, "name": config.META_NAME, "url": f"{config.GITHUB}/{config.EIPS_REPO}/blob/{config.EIPS_BRANCH}/EIPS/eip-{config.META_EIP}.md"},
@@ -460,9 +471,11 @@ def permalink(taken_at):
 
 
 def content_key(snap):
-    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems", "source_checks_skipped", "simulator_runs", "release_notes", "stage_moves")}
+    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems", "source_checks_skipped", "simulator_runs", "release_notes", "stage_moves", "release_published")}
     if snap.get("eips"):
         out["eips"] = {eip: {k: v for k, v in info.items() if k != "stage_commit"} for eip, info in snap["eips"].items()}
+    if snap.get("releases"):
+        out["releases"] = [{k: v for k, v in r.items() if k != "published"} for r in snap["releases"]]
     if snap.get("divergence"):
         out["divergence"] = diverge.content(snap["divergence"])
     return out

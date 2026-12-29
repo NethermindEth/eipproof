@@ -2,7 +2,7 @@ import json
 import os
 from datetime import datetime, timezone
 
-from eipproof import build, cli, config, render
+from eipproof import build, cli, config, render, runstate
 
 SNAP = os.path.join(cli.ROOT, "snapshots", "2026-11-03.json")
 NOW = datetime(2026, 12, 29, tzinfo=timezone.utc)
@@ -118,6 +118,18 @@ def test_content_key_ignores_release_notes_and_stage_commits():
     assert build.content_key(moved) != build.content_key(snap)
 
 
+def test_content_key_ignores_release_publish_dates():
+    snap = build.load_snapshot(SNAP)
+    rel = {"tag": RELEASE, "commit": "c1", "date": "2026-12-01T00:00:00Z", "url": build.release_url(RELEASE)}
+    dated = {**snap, "release_published": "2026-12-02T00:00:00Z", "releases": [{**rel, "published": "2026-12-02T00:00:00Z"}]}
+    nulled = {**snap, "release_published": None, "releases": [{**rel, "published": None}]}
+    bare = {k: v for k, v in snap.items() if k not in ("release_published", "releases")}
+    assert build.content_key(dated) == build.content_key(nulled) == build.content_key({**bare, "releases": [rel]})
+    assert "releases" not in build.content_key(bare)
+    assert dated["releases"][0]["published"] == "2026-12-02T00:00:00Z" and "release_published" in dated
+    tagged = {**dated, "releases": dated["releases"] + [{**rel, "tag": "tests-hegota-devnet@v1.0.1", "published": None}]}
+    assert build.content_key(tagged) != build.content_key(dated)
+
 def test_stage_history_publishes_all_moves_in_one_read(monkeypatch):
     before = """### EIPs Scheduled for Inclusion
 * [EIP-7805](./eip-7805.md): Fork-choice enforced Inclusion Lists (FOCIL)
@@ -154,3 +166,10 @@ def test_stage_removal_and_failed_history_read(monkeypatch):
     fake_meta_git(monkeypatch, {})
     assert build.guarded_extra("stage moves", lambda: build.stage_history("repo", NOW), warnings.append, ({}, None)) == ({}, None)
     assert warnings[0].startswith("::warning title=stage moves::")
+
+
+def test_a_client_with_no_failures_on_an_older_release_is_not_clean():
+    snapshot = "2026-12-29T03:05:12Z"
+    run = {"release": "tests-hegota-devnet@v0.1.0", "complete": True, "fails": 0, "ntests": 41628, "end": "2026-12-28T19:18:33Z"}
+    assert not runstate.clean(run, RELEASE, snapshot)
+    assert runstate.clean({**run, "release": RELEASE}, RELEASE, snapshot)

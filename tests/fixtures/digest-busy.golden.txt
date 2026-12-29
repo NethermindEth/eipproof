@@ -3,6 +3,7 @@ Tests <https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-dev
 *Since 2026-12-21*:
 • Reth engine: 5 → 7 failed
 • Besu wirex: 180 → 170 failed
+*New spec commits not in tests v1.0.0*: EIP-8141, EIP-8483
 • EIP-8141 spec: <https://github.com/ethereum/EIPs/commit/ab15ef2300|Update EIP-8141: allow &lt;self&gt; deploy &amp; more>
 • EIP-8483 spec: <https://github.com/ethereum/EIPs/commit/7107043e00|Update EIP-8483: hegota-devnet-2 updates>
 *Failed tests*, newest hive run of each simulator, on v1.0.0:
