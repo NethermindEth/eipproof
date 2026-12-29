@@ -1,9 +1,11 @@
 import json
 import os
+from datetime import datetime, timezone
 
 from eipproof import build, cli, config, render
 
 SNAP = os.path.join(cli.ROOT, "snapshots", "2026-11-03.json")
+NOW = datetime(2026, 12, 29, tzinfo=timezone.utc)
 RELEASE = "tests-hegota-devnet@v1.0.0"
 NOTES = ("This is the first test release targeting **`hegota-devnet-1`**.\n"
          "Tracked in the **[test release tracker (#4191)](https://github.com/ethereum/execution-specs/issues/4191)**.")
@@ -41,7 +43,7 @@ def fake_meta_git(monkeypatch, texts):
 def test_stage_commit_is_the_newest_meta_commit_that_moved_the_eip(monkeypatch):
     texts = {"c3": "## Scheduled\n- EIP-1\n- EIP-2\n", "c2": "## Scheduled\n- EIP-1\n## Considered\n- EIP-2\n", "c1": "## Considered\n- EIP-1\n- EIP-2\n- EIP-3\n"}
     calls = fake_meta_git(monkeypatch, texts)
-    found = build.stage_commits("repo")
+    found = build.stage_history("repo", NOW)[0]
     assert {eip: c["commit"] for eip, c in found.items()} == {"1": "c2", "2": "c3", "3": "c2"}
     assert found["2"]["url"] == f"{config.GITHUB}/{config.EIPS_REPO}/commit/c3"
     assert found["2"]["subject"] == "Update EIP-8081: move c3"
@@ -52,7 +54,7 @@ def test_stage_commit_skips_meta_versions_without_stages(monkeypatch):
     texts = {"c4": "## Scheduled\n- EIP-1\n- EIP-2\n", "c3": "Broken heading\n- EIP-1\n- EIP-2\n",
              "c2": "## Scheduled\n- EIP-1\n## Considered\n- EIP-2\n", "c1": "## Considered\n- EIP-1\n- EIP-2\n"}
     fake_meta_git(monkeypatch, texts)
-    assert {eip: c["commit"] for eip, c in build.stage_commits("repo").items()} == {"1": "c2", "2": "c4"}
+    assert {eip: c["commit"] for eip, c in build.stage_history("repo", NOW)[0].items()} == {"1": "c2", "2": "c4"}
 
 
 def test_release_notes_link_only_confirmed_pages(monkeypatch):
@@ -114,3 +116,41 @@ def test_content_key_ignores_release_notes_and_stage_commits():
     assert probed["eips"][eip]["stage_commit"] == {"commit": "c1"} and "release_notes" in probed
     moved = {**snap, "eips": {**snap["eips"], eip: {**snap["eips"][eip], "stage": ["Declined"]}}}
     assert build.content_key(moved) != build.content_key(snap)
+
+
+def test_stage_history_publishes_all_moves_in_one_read(monkeypatch):
+    before = """### EIPs Scheduled for Inclusion
+* [EIP-7805](./eip-7805.md): Fork-choice enforced Inclusion Lists (FOCIL)
+### Considered for Inclusion
+* [EIP-8015](./eip-8015.md): Remove `deposit` and `eth1data` fields
+### Proposed for Inclusion
+* [EIP-8365](./eip-8365.md): BLS withdrawal credential retirement
+"""
+    after = """### EIPs Scheduled for Inclusion
+* [EIP-8015](./eip-8015.md): Remove `deposit` and `eth1data` fields
+* [EIP-8365](./eip-8365.md): Disallow new 0x00 validators
+* [EIP-8483](./eip-8483.md): Post-Quantum Material Registration
+### Declined for Inclusion
+* [EIP-7805](./eip-7805.md): Fork-choice enforced Inclusion Lists (FOCIL)
+"""
+    commit = {"commit": "c4f09a4fa8e12556072091e93746f3af99767eff", "date": "2026-12-11T10:12:48Z", "subject": "Update EIP-8081: CL updates post ACDC 193"}
+    history = [(commit, build.index.meta_stages(after)), ({"commit": "25b1952395", "date": "2026-10-20T22:17:31Z"}, build.index.meta_stages(before))]
+    monkeypatch.setattr(build, "meta_history", lambda repo: history)
+    latest, moves = build.stage_history("repo", NOW)
+    assert moves[0] == {**commit, "url": build.commit_url(commit["commit"]), "eip": "7805", "from": "Scheduled", "to": "Declined"}
+    assert [(m["eip"], m["from"], m["to"]) for m in moves[1:]] == [("8015", "Considered", "Scheduled"), ("8365", "Proposed", "Scheduled"), ("8483", None, "Scheduled")]
+    assert latest["7805"]["commit"] == commit["commit"]
+    snap = {"runs": {}, "eips": {}, "stage_moves": moves, "taken_at": NOW.isoformat(), "newest_release": RELEASE}
+    assert render.eips_doc(snap)["stage_moves"] == moves
+    assert build.content_key(snap) == build.content_key({**snap, "stage_moves": None})
+
+
+def test_stage_removal_and_failed_history_read(monkeypatch):
+    calls = fake_meta_git(monkeypatch, {"c2": "## Proposed\n- EIP-2", "c1": "## Proposed\n- EIP-1\n- EIP-2"})
+    _, moves = build.stage_history("repo", NOW)
+    assert moves[0]["eip"] == "1" and moves[0]["from"] == "Proposed" and moves[0]["to"] is None
+    assert sum("fetch" in call for call in calls) == 1
+    warnings = []
+    fake_meta_git(monkeypatch, {})
+    assert build.guarded_extra("stage moves", lambda: build.stage_history("repo", NOW), warnings.append, ({}, None)) == ({}, None)
+    assert warnings[0].startswith("::warning title=stage moves::")

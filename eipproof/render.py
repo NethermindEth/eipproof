@@ -1584,7 +1584,7 @@ def eips_doc(snap):
                      "behind": len(info["deltas"]) if info.get("pin") else None, "eels_todo": eels_item(eip, snap), "page": f'{config.SITE_URL}/{eip_href(eip)}',
                      "stage_commit": info.get("stage_commit"), "spec_commits": spec_commits(info)})
     return {"fork": config.FORK, "snapshot": snap["taken_at"], "source": snap.get("source", "live"), "newest_release": snap["newest_release"],
-            "meta": snap.get("meta"), "eips": rows}
+            "meta": snap.get("meta"), "stage_moves": snap.get("stage_moves"), "eips": rows}
 
 
 def failure_groups(results):

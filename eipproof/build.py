@@ -6,6 +6,7 @@ import json
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from itertools import zip_longest
 from urllib.parse import quote, urlencode
 
 from . import codepr, config, diverge, handoff, impact, index, sources, upstream
@@ -300,13 +301,26 @@ def meta_history(eips_repo):
     return [(c, index.meta_stages(texts.get(b, ""))) for c, b in commits]
 
 
-def stage_commits(eips_repo):
-    found, history = {}, [h for h in meta_history(eips_repo) if h[1]]
+def stage_transitions(older, stages):
+    for eip in sorted(older.keys() | stages.keys(), key=int):
+        before, after = set(older.get(eip, [])), set(stages.get(eip, []))
+        for start, end in zip_longest(sorted(before - after), sorted(after - before)):
+            yield {"eip": eip, "from": start, "to": end}
+
+
+def stage_history(eips_repo, now):
+    history = [h for h in meta_history(eips_repo) if h[1]]
+    if not history:
+        raise ValueError(f"no stages in EIP-{config.META_EIP} history")
+    latest, moves = {}, []
     for (commit, stages), (_, older) in zip(history, history[1:] + [(None, {})]):
-        for eip in set(stages) | set(older):
-            if eip not in found and stages.get(eip) != older.get(eip):
-                found[eip] = {**commit, "url": commit_url(commit["commit"])}
-    return found
+        entry = {**commit, "url": commit_url(commit["commit"])}
+        recent = now - timedelta(days=60) <= index.iso(commit["date"]) <= now
+        for change in stage_transitions(older, stages):
+            latest.setdefault(change["eip"], entry)
+            if recent:
+                moves.append({**change, **entry})
+    return latest, moves
 
 
 def confirmed(url):
@@ -391,7 +405,8 @@ def snapshot(out_dir, log=print, data_dir=None):
     history = hive_runs(listing)
     log(f"hive  {len(history)} {config.SIMULATOR} runs, {sum(1 for h in history if not h['release'])} without a known release")
     sim_runs = guarded_extra("simulator runs", lambda: simulator_runs(listing), log, None)
-    for eip, commit in guarded_extra("stage commits", lambda: stage_commits(eips_repo), log, {}).items():
+    stages, moves = guarded_extra("stage moves", lambda: stage_history(eips_repo, datetime.now(timezone.utc)), log, ({}, None))
+    for eip, commit in stages.items():
         if eip in specs["eips"]:
             specs["eips"][eip]["stage_commit"] = commit
     notes = guarded_extra("release notes", lambda: release_notes(tag), log, None)
@@ -408,7 +423,7 @@ def snapshot(out_dir, log=print, data_dir=None):
         "taken_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "newest_release": tag, "release_commit": specs["tag_commit"], "release_date": specs["tag_date"],
         "release_url": release_url(tag), "releases": release_list(eels_repo, tags), "hive_runs": history,
-        "simulator_runs": sim_runs, "release_notes": notes,
+        "simulator_runs": sim_runs, "release_notes": notes, "stage_moves": moves,
         "listing_url": f"{config.HIVE}/listing.jsonl", "listing_rows": len(listing),
         "meta": {"eip": config.META_EIP, "name": config.META_NAME, "url": f"{config.GITHUB}/{config.EIPS_REPO}/blob/{config.EIPS_BRANCH}/EIPS/eip-{config.META_EIP}.md"},
         "eips": specs["eips"], "runs": runs, "divergence": divergence, "linked_prs": linked, "pr_impact": pr_impact,
@@ -445,7 +460,7 @@ def permalink(taken_at):
 
 
 def content_key(snap):
-    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems", "source_checks_skipped", "simulator_runs", "release_notes")}
+    out = {k: v for k, v in snap.items() if k not in ("taken_at", "listing_rows", "source", "asof", "divergence", "linked_prs", "pr_impact", "code_status", "source_problems", "source_checks_skipped", "simulator_runs", "release_notes", "stage_moves")}
     if snap.get("eips"):
         out["eips"] = {eip: {k: v for k, v in info.items() if k != "stage_commit"} for eip, info in snap["eips"].items()}
     if snap.get("divergence"):
