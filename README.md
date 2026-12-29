@@ -73,24 +73,22 @@ When upstream renames a fork's release line, append the new prefix to that fork'
 
 ## Weekly digest
 
-`hegota-digest` posts a Slack message every Monday from the published API. The text is made by `eipproof/digest.py` from the API alone, and the same input gives the same text. In order: the newest test release; what changed since the saved state (new release, stage moves linked to the EIP-8081 commit, client results that got worse then better, new spec commits); one line per client that is not clean with the failed tests of the newest hive run of each simulator, every nonzero count linked to its run and, if the client page has a hive command, a `reproduce` link at the end; under it at most 3 failure groups of the engine run; clean clients on one line; tests behind spec, as work for test authors; the Scheduled EIPs and the count of Considered ones; the devnet spec, the devnet named in the hive image tags and the test release tracker on one line; open spec PRs. With nothing new and no client worse it is three lines, failing clients linked to their pages.
-
-The post is a Block Kit payload (`text`, `blocks`, `unfurl_links: false`, `unfurl_media: false`): a header `Hegotá weekly · <day>`, one mrkdwn section per topic with `expand: true` (release and changes; one per client that is not clean; the clean line; tests behind spec; scope and devnet), and a context block with the notes and the footer. A line is never split over two blocks; a section over 3000 characters is split at a line boundary; the header is at most 150 characters and the payload at most 50 blocks. `text` is the notification only: title, newest release, the failing clients with the count of their first failing simulator, or "all clients clean"; it has no URLs. Partial and unavailable posts use the same builder and show their warning in the blocks and in `text`.
-
-Limits: at most 1800 visible characters (link labels, no URLs). Over it, detail is dropped in this order and the text says what was dropped: failure groups after the first, spec commits after 3, the per-EIP list of tests behind spec (one summary line stays), then other unprotected lines from the end. The release, stage moves, worse results, client result lines, the scope line and the devnet line are never dropped.
-
-If the webhook answers the block payload with an HTTP error, `.github/scripts/slack-post.sh` posts the plain text form once. That form has the same lines with the title and snapshot time first, at most 3900 raw characters, and may also drop links: the commit link of each stage move (one link to the EIP-8081 history stays), the release links of a reset post, the reproduce links and the devnet links. No answer at all (a timeout) is not retried, as the post may have arrived; the job fails and saves no state. The script never prints the webhook URL. A dry run writes the text and the payload to the job summary.
-
-The comparison resets, and says so, when there is no saved state, the state has an older format, or the fork, hive group or test release line changed. A missing or old state gives the line "First post in this format: client results are compared from the next post."; the other reasons are named. A reset post lists the dated facts of the last 28 days up to the snapshot instead: test releases, stage moves with the EIP-8081 commit, and spec commits the tests do not cover yet. Client results are compared only between runs on the same release. A run that did not finish or has no tests is "no complete run". Missing API fields shorten the text; they are never shown as zero.
-
-`eipproof.cli digest` prints the text of the blocks (header, sections and context, one line each); `--payload-out` writes the Block Kit payload and `--fallback-out` the plain text payload. `make digest-check` checks the payload: the Slack limits, every link (HTTP 200) and every number against hive, EIP-8081 at master, execution-specs tags and releases, and the notification text. It fails on a line with a number it does not recognise.
+`hegota-digest` runs Mondays at 09:00 UTC and on manual dispatch. Set the repository secret `SLACK_WEBHOOK_URL` for the target channel. A `dry_run` needs no webhook: it writes the preview and payload to the job summary without posting or saving state.
 
 ```bash
-make digest                    # text of the blocks from the published API
-make digest-local              # the same from site/api after make build
-make digest-check              # check the payload: Slack limits, every link (HTTP 200) and number against hive, EIPs and execution-specs
-make digest-check API=site/api
+make digest                       # published API, reset preview
+make digest PREV=file             # compare with a saved digest state
+make digest-local                 # site/api after make build
+make digest-check API=site/api PREV=file
 ```
+
+The first post, an old state format, or a change of fork, Hive group or release line resets the comparison. A reset covers 28 days of test releases, fork decisions and spec commits not yet tested. Otherwise the baseline is the last delivered snapshot (`digest/bogota.json` on `data`). `api/eips.json` includes 60 days of stage moves across all of EIP-8081, including untracked EIPs. If history is unavailable the post says so and weekly comparisons fall back to saved stages.
+
+Failures are compared on the same release. Older results, missing runs and unknown counts stay visible. A client running under 90% of the largest test count for the same simulator and release is listed separately. The short unchanged form requires complete current results for every simulator.
+
+`eipproof.cli digest` prints the block preview. `--payload-out` and `--fallback-out` write Block Kit and plain text payloads. Both allow 1800 visible characters, plain text at most 3900 raw. Busy weeks shorten failure groups and spec detail, then summarize regressions by client or count. The webhook retries once as text only after HTTP 400, 403, 404, 410 or 413. Other errors and timeouts fail without retry or state update.
+
+The workflow checks the execution-specs tag (`--check-release`): a 404 produces a no-data notice, a network error a warning. Before delivery `digestcheck` checks the payload, links and claims against Hive, EIPs and execution-specs, with a five-minute limit. Check failures turn the job red after delivery, including in dry runs. Unavailable data also fails the job and never advances state. For local checks of such a notice use `eipproof.digestcheck --allow-unavailable`.
 
 ## Check a client PR
 
