@@ -3,7 +3,7 @@ import html
 import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from . import build, codepr, config, diverge, handoff, impact, index, reproduce, runstate
 from .chain import EELS, cell_action, chain, delta_verbs, eels_action, eels_todo, headline_text, queue, release_short
@@ -1759,15 +1759,49 @@ def next_html(client, snap, items):
             f'{groups_html(entries, snap)}{reproduce_html(client, snap)}{clean_line(sims, entries, newest, runs)}{spec_checks_html(items, snap)}</section>')
 
 
-def stage_moves(snap):
-    taken = datetime.fromisoformat(snap["taken_at"].replace("Z", "+00:00"))
+def stamp(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def eip_link(eip, snap):
+    if eip in snap["eips"]:
+        return a_local(eip_href(eip), "EIP-" + eip)
+    return a(f"{config.GITHUB}/{config.EIPS_REPO}/blob/{config.EIPS_BRANCH}/EIPS/eip-{eip}.md", "EIP-" + eip)
+
+
+def commit_moves(snap):
+    end = stamp(snap["taken_at"])
+    start = end - timedelta(days=STAGE_MOVE_DAYS)
+    subjects = {m["commit"]: m.get("subject") for m in snap["stage_moves"]}
+    lines = []
+    for when, sha, groups in runstate.moves_by_commit(snap["stage_moves"], lambda d: start <= stamp(d) <= end, stamp):
+        changes = "; ".join(f'{", ".join(eip_link(e, snap) for e in sorted(eips, key=int))} {E(move_words(pair))}' for pair, eips in groups)
+        lines.append(f'{when:%Y-%m-%d} {a(gh(config.EIPS_REPO, "commit", sha), subjects[sha] or sha[:8])}: {changes}')
+    return lines
+
+
+def move_words(pair):
+    start, end = pair
+    return f"{start} → {end}" if start and end else f"added as {end}" if end else f"{start}, removed"
+
+
+def stage_commit_moves(snap):
+    taken = stamp(snap["taken_at"])
     moves = []
     for eip in sorted(snap["eips"], key=int):
         c = snap["eips"][eip].get("stage_commit")
-        if c and c.get("date") and (taken - datetime.fromisoformat(c["date"].replace("Z", "+00:00"))).days < STAGE_MOVE_DAYS:
+        if c and c.get("date") and (taken - stamp(c["date"])).days < STAGE_MOVE_DAYS:
             stage = " / ".join(snap["eips"][eip].get("stage") or []) or "not listed"
-            moves.append(f'{a_local(eip_href(eip), "EIP-" + eip)} now {E(stage)}, {E(c["date"][:10])} {a(c["url"], c.get("subject") or c["commit"][:8])}')
+            moves.append(f'{eip_link(eip, snap)} now {E(stage)}, {E(c["date"][:10])} {a(c["url"], c.get("subject") or c["commit"][:8])}')
     return moves
+
+
+def stage_moves(snap):
+    if "stage_moves" not in snap:
+        return stage_commit_moves(snap)
+    if snap["stage_moves"] is None:
+        return ['<span class="muted">could not be read</span>']
+    return commit_moves(snap)
 
 
 def card_row(key, value):

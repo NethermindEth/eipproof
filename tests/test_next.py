@@ -123,3 +123,46 @@ def test_landing_card_names_devnet_tracker_and_recent_stage_moves():
     assert "devnet bogota-devnet-2 · spec" in out and "tracker" not in out
     assert "EIP-8141 now Scheduled, 2026-10-20 Move 8141" in out and "Old move" not in out
     assert 'href="https://notes/bogota-devnet-2"' in html
+
+
+def move(eip, start, end, commit, date, subject):
+    return {"eip": eip, "from": start, "to": end, "commit": commit, "date": date, "subject": subject, "url": f"https://github.com/ethereum/EIPs/commit/{commit}"}
+
+
+def test_landing_card_groups_fork_stage_moves_by_commit_out_of_scheduled_first():
+    snap = copy.deepcopy(SNAP)
+    snap["eips"]["8141"]["stage_commit"] = {"commit": "abc", "date": "2026-10-20T00:00:00Z", "subject": "Ignored", "url": "https://c/abc"}
+    snap["stage_moves"] = [move("7906", None, "Considered", "c2", "2026-10-30T10:00:00Z", "Add 7906"),
+                           move("7805", "Scheduled", "Declined", "c1", "2026-10-25T10:00:00Z", "Decline 7805"),
+                           move("8141", "Considered", "Scheduled", "c1", "2026-10-25T10:00:00Z", "Decline 7805"),
+                           move("4444", "Proposed", "Declined", "c0", "2026-09-01T10:00:00Z", "Too old")]
+    html = render.landing_card(snap)
+    out = text(html)
+    assert ("stage moves, 28 days 2026-10-30 Add 7906 : EIP-7906 added as Considered "
+            "2026-10-25 Decline 7805 : EIP-7805 Scheduled → Declined; EIP-8141 Considered → Scheduled") in out
+    assert "Too old" not in out and "Ignored" not in out
+    assert 'href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7805.md"' in html and 'href="eip-7805.html"' not in html
+    assert 'href="eip-8141.html"' in html and 'href="https://github.com/ethereum/EIPs/commit/c1"' in html
+
+
+def test_unread_stage_moves_are_not_no_moves():
+    snap = copy.deepcopy(SNAP)
+    snap["stage_moves"] = None
+    assert "stage moves, 28 days could not be read" in text(render.landing_card(snap))
+    snap["stage_moves"] = []
+    assert "stage moves" not in text(render.landing_card(snap))
+
+
+def test_test_author_work_moves_to_a_closed_details():
+    cells = render.cells_for(SNAP, [])
+    delta = next(c for c in cells if c["client"] == "nethermind" and c["links"]["test"]["deltas"])
+    _, items, _ = render.queue_html(SNAP, cells)
+    mine = [it for it in items if "nethermind" in it["clients"]]
+    assert any(it["kind"] == "open-delta" for it in mine), delta["eip"]
+    page = render.client_page_html("nethermind", SNAP, cells, items)
+    todo = page.split("<h2>To do", 1)[1].split("</section>", 1)[0]
+    assert "eipproof prove" not in todo and "write tests" not in todo
+    authors = page.split('<details class="box" id="authors">', 1)[1].split("</details>", 1)[0]
+    assert "For test authors" in authors and "open" not in page.split('id="authors"', 1)[0][-20:]
+    check = text(page.split("Check your implementation against", 1)[1].split("</ul>", 1)[0])
+    assert check.startswith("spec changes the tests do not cover yet EIP-") and "diff" in check
