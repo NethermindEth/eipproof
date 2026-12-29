@@ -3,6 +3,7 @@ import functools
 import html
 import http.client
 import json
+import os
 import re
 import subprocess
 import sys
@@ -103,19 +104,64 @@ def status_of(url):
         return sources.failure_text(e)
 
 
-def check_links(text, report):
+def transient(code):
+    return not isinstance(code, int) or 500 <= code < 600 or code in (408, 429)
+
+
+def retried(read):
+    for attempt in range(3):
+        if attempt:
+            time.sleep(attempt)
+        code, value = read()
+        if not transient(code):
+            break
+    return code, value
+
+
+class UnreadablePage(Exception):
+    pass
+
+
+def page_read(url):
+    request = urllib.request.Request(url, headers=sources.UA)
+    try:
+        with urllib.request.urlopen(request, timeout=60) as r:
+            return r.status, frozenset(re.findall(r'\bid="([^"]+)"', r.read().decode("utf-8", "replace")))
+    except urllib.error.HTTPError as e:
+        return e.code, None
+    except (OSError, http.client.HTTPException) as e:
+        return sources.failure_text(e), None
+
+
+@functools.lru_cache(maxsize=None)
+def page_ids(url):
+    code, ids = retried(lambda: page_read(url))
+    if code != 200:
+        raise UnreadablePage(f"{code} {url}")
+    return ids
+
+
+def local_ids(site, url):
+    path = os.path.join(site, url[len(config.SITE_ROOT) + 1:] or "index.html")
+    with open(path, encoding="utf-8") as f:
+        return frozenset(re.findall(r'\bid="([^"]+)"', f.read()))
+
+
+def check_links(text, report, site=None):
     for url in sorted({html.unescape(u) for u, _ in LINK.findall(text)}):
-        for attempt in range(3):
-            if attempt:
-                time.sleep(attempt)
-            code = status_of(url)
-            transient = not isinstance(code, int) or 500 <= code < 600 or code in (408, 429)
-            if not transient:
-                break
-        if transient or code == 403:
+        code, _ = retried(lambda: (status_of(url), None))
+        if transient(code) or code == 403:
             report.unavailable("link", f"{code} {url}")
         else:
             report.check(code == 200, "link", f"{code} {url}")
+        page, _, anchor = url.partition("#")
+        if code == 200 and anchor and page.startswith(config.SITE_ROOT + "/"):
+            try:
+                ids = local_ids(site, page) if site else page_ids(page)
+            except UnreadablePage as e:
+                report.unavailable("anchor", f"#{anchor} on {e}")
+            else:
+                report.check(anchor in ids, "anchor", f"#{anchor} on {page}" + (f" in {site}" if site else ""))
 
 
 def result_file(run):
@@ -651,6 +697,10 @@ def check_spec(text, api, report):
             check_stage_line(repo, meta_ref(repo, api), m.group(1), m.group(2), report)
 
 
+def local_site(api):
+    return os.path.dirname(os.path.abspath(api)) if os.path.isdir(api) else None
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m eipproof.digestcheck", description="check every link and number of a digest preview against its sources")
     p.add_argument("digest", help="Slack payload written by eipproof.cli digest --payload-out, or the text it prints")
@@ -668,7 +718,7 @@ def main(argv=None):
     if payload is not None:
         check_payload(payload, report)
         report.run(check_notification, payload["text"], api, report, cache)
-    report.run(check_links, text, report)
+    report.run(check_links, text, report, local_site(args.api))
     report.run(check_release, text, api, report)
     report.run(check_clients, text, api, report, cache)
     report.run(check_result_changes, text, api, report, cache)

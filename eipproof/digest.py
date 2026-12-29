@@ -10,7 +10,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from . import config, sources
+from . import config, runstate, sources
 from .chain import release_short
 
 FORMAT = 2
@@ -23,7 +23,7 @@ DROPS = ("failure groups after the first", f"spec commits after {FEW_SPEC_COMMIT
 WHOLE = {"failure groups": DROPS[0], "spec commits": DROPS[1], "tests behind spec": DROPS[2]}
 LINK = re.compile(r"<[^|>]+\|([^>]+)>")
 MAX_AGE = timedelta(hours=24)
-MAX_RUN_AGE = timedelta(days=3)
+MAX_RUN_AGE = runstate.MAX_RUN_AGE
 MAX_AHEAD = timedelta(hours=1)
 PAGES_RUNS = f"https://github.com/{config.SELF_REPO}/actions/workflows/pages.yml"
 REQUIRED = {"eips": ("fork", "snapshot", "newest_release", "eips"), "changes": ("pending",),
@@ -41,7 +41,7 @@ MAX_BLOCKS = 50
 MAX_CONTEXT_ELEMENTS = 10
 LINK_DROPS = 4
 WINDOW_DAYS = 28
-SCOPE_STAGE = "Scheduled"
+SCOPE_STAGE = runstate.SCOPE_STAGE
 COUNTED_STAGE = "Considered"
 NO_MOVES = "_Fork stage moves could not be read._"
 
@@ -73,13 +73,8 @@ def load(src):
     return api
 
 
-def parse_time(stamp):
-    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(timezone.utc)
-
-
-def age_text(delta):
-    hours = int(abs(delta).total_seconds() // 3600)
-    return plural(hours // 24, "day") if hours >= 48 else plural(hours, "hour")
+parse_time = runstate.parse_time
+age_text = runstate.age_text
 
 
 def require(value, kind, name):
@@ -285,16 +280,9 @@ def eip_rows(api):
     return {e["eip"]: e for e in api["eips"]["eips"]}
 
 
-def run_on_newest(run, newest):
-    return run.get("release") == newest
-
-
-def known_result(run):
-    return run.get("complete") and run.get("fails") is not None and run.get("ntests") is not None
-
-
-def failing(run):
-    return run.get("complete") and (run.get("fails") or 0) > 0
+run_on_newest = runstate.on_newest
+known_result = runstate.known_result
+failing = runstate.failing
 
 
 def client_runs(api, client):
@@ -303,13 +291,7 @@ def client_runs(api, client):
 
 
 def run_age(api, run):
-    try:
-        age = parse_time(api["eips"]["snapshot"]) - parse_time(run.get("end"))
-    except (ValueError, AttributeError, TypeError, OverflowError):
-        return "age unknown"
-    if age < timedelta(0):
-        return "age unknown"
-    return f"{age_text(age)} old" if age > MAX_RUN_AGE else None
+    return runstate.run_age(run, api["eips"]["snapshot"])
 
 
 def configured_runs(api):
@@ -333,11 +315,7 @@ def client_failing(api, client):
 
 
 def fewer_tests(api, run):
-    if not run or not run.get("complete") or run.get("ntests") is None:
-        return None
-    maximum = max((r.get("ntests") or 0 for c in config.CLIENTS for r in runs_of(api, c) or []
-                   if r["simulator"] == run["simulator"] and r.get("release") == run.get("release")), default=0)
-    return maximum if run["ntests"] * 10 < maximum * 9 else None
+    return runstate.fewer_tests([r for c in config.CLIENTS for r in runs_of(api, c) or []], run)
 
 
 def full_results(api):
@@ -718,11 +696,6 @@ def recent_releases(api, span, linked=True):
     return [f'• Test releases {escape(name)}: {" · ".join(parts)}' for name, parts in lines.items()]
 
 
-def move_order(pair):
-    start, end = pair
-    return (0 if start == SCOPE_STAGE else 1 if end == SCOPE_STAGE else 2, start or "~", end or "~")
-
-
 def stage_group(pair, eips):
     start, end = pair
     names = ", ".join(f"EIP-{e}" for e in sorted(eips, key=eip_key))
@@ -736,16 +709,10 @@ def recent_stage_moves(api, span, per_commit=True):
     moves = api["eips"].get("stage_moves")
     if moves is None:
         return [NO_MOVES]
-    commits = {}
-    for move in moves:
-        if dated(move["date"], span):
-            key = parse_time(move["date"]), move["commit"]
-            groups = commits.setdefault(key, {})
-            groups.setdefault((move["from"], move["to"]), set()).add(move["eip"])
     lines = []
-    for (when, sha), groups in sorted(commits.items(), reverse=True):
+    for when, sha, groups in runstate.moves_by_commit(moves, lambda stamp: dated(stamp, span), parse_time):
         source = link(commit_link(sha), f"EIP-{meta_eip(api)} commit") if per_commit else escape(sha[:10])
-        changes = "; ".join(stage_group(pair, groups[pair]) for pair in sorted(groups, key=move_order))
+        changes = "; ".join(stage_group(pair, eips) for pair, eips in groups)
         lines.append(f'• {when:%Y-%m-%d} {source}: {changes}')
     return lines
 

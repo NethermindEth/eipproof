@@ -3,9 +3,9 @@ import html
 import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from . import build, codepr, config, diverge, handoff, impact, index, reproduce
+from . import build, codepr, config, diverge, handoff, impact, index, reproduce, runstate
 from .chain import EELS, cell_action, chain, delta_verbs, eels_action, eels_todo, headline_text, queue, release_short
 
 E = html.escape
@@ -501,7 +501,7 @@ mark{background:#fdf0c4;color:inherit;border-radius:3px;padding:0 2px}
 .erow{display:grid;grid-template-columns:48px 1fr 160px;gap:8px;align-items:center;padding:4px 8px}
 .erow+.erow{border-top:1px solid var(--bd)}
 .erow .chip{min-width:0}
-.q{border:1px solid var(--bd);border-radius:var(--r);padding:8px 12px;margin:8px 0;font-size:13px}
+.q{border:1px solid var(--bd);border-radius:var(--r);padding:8px 12px;margin:8px 0;font-size:13px;overflow-wrap:anywhere}
 .q .k{font-weight:600}.q .k.bad{color:var(--bad)}.q .k.warn{color:var(--warn)}.q .k.stale{color:var(--stale)}.q .k.none{color:var(--mut)}
 .q .act{float:right;margin:0 0 6px 8px;padding:2px 10px;border-radius:999px;background:var(--ink);color:#fff;text-decoration:none;font-size:12px}
 .rev{padding:6px 0;border-top:1px solid var(--bd);font-size:13px}
@@ -955,24 +955,34 @@ def client_page_html(client, snap, cells, items):
                    + kv("other tests", other) + '</div>')
     else:
         receipt = f'<div class="runbox muted">No {E(config.SIMULATOR)} run for {E(label)}.</div>'
-    todo = []
-    for i, it in enumerate([it for it in items if client in it["clients"]], 1):
-        k = STATE_CLASS[QUEUE_STATE[it["kind"]]]
-        evidence = f'<button type="button" class="lnk" data-open="{it["eip"]}-{client}">evidence</button>'
-        detail = (f'<span class="muted">{plural(len(it["failed"]), "failing case")}</span>{ids_list(it["failed"])}' if it["kind"] == "run-fail"
-                  else queue_detail(it, snap))
-        todo.append(f'<li class="todo"><div class="tr1"><span class="rank num">{i}</span><b>{E(it["action"])}</b>{a_local(eip_href(it["eip"]), "EIP-" + it["eip"])}'
-                    f'{chip(k, QUEUE_WORD[it["kind"]])}{evidence}</div><div class="tr2">{detail}</div></li>')
-    todo_html = f'<ol class="todos">{"".join(todo)}</ol>' if todo else '<p class="muted">Nothing to do: every tracked EIP passes on the newest tests.</p>'
+    mine_items = [it for it in items if client in it["clients"]]
+    todo = todo_items(client, [it for it in mine_items if it["kind"] != "open-delta"], snap)
+    authors = todo_items(client, [it for it in mine_items if it["kind"] == "open-delta"], snap)
+    todo_html = f'<ol class="todos">{todo}</ol>' if todo else f'<p class="muted">Nothing for {E(label)} to do in the tracked EIPs.</p>'
     rows = "".join(f'<li class="erow"><a class="eipn" href="{eip_href(c["eip"])}">{c["eip"]}</a><span class="tt">{E(snap["eips"][c["eip"]].get("title") or eip_name(snap["eips"][c["eip"]]))}</span>'
                    f'{cell_button(c, " wide")}</li>' for c in mine)
     repo = config.CLIENT_REPO[client]
     return (f'<div class="crumbs"><a href="index.html">Status</a> / {E(label)}</div>'
             + titlebar(E(label), f'<span class="sumw">{counts_glyph(mine, True)}</span>{a(f"{config.GITHUB}/{repo}", repo, "mono")}', f"api/client/{client}.json")
+            + next_html(client, snap, mine_items)
             + f'<div class="split"><section><h2>To do <span class="muted small">most important first</span></h2>{todo_html}</section>'
             f'<section><h2>Run</h2>{receipt}</section></div>'
             f'<section><h2>EIPs <span class="muted small">open a cell for the why and the evidence</span></h2>{legend_html()}<ul class="elist">{rows}</ul></section>'
-            + reproduce_html(client, snap) + client_prs_section(snap, client, [c["eip"] for c in mine]) + cell_templates(mine, snap))
+            + client_prs_section(snap, client, [c["eip"] for c in mine])
+            + (f'<details class="box" id="authors"><summary>For test authors</summary><ol class="todos">{authors}</ol></details>' if authors else "")
+            + cell_templates(mine, snap))
+
+
+def todo_items(client, items, snap):
+    out = []
+    for i, it in enumerate(items, 1):
+        k = STATE_CLASS[QUEUE_STATE[it["kind"]]]
+        evidence = f'<button type="button" class="lnk" data-open="{it["eip"]}-{client}">evidence</button>'
+        detail = (f'<span class="muted">{plural(len(it["failed"]), "failing case")}</span>{ids_list(it["failed"])}' if it["kind"] == "run-fail"
+                  else queue_detail(it, snap))
+        out.append(f'<li class="todo"><div class="tr1"><span class="rank num">{i}</span><b>{E(it["action"])}</b>{a_local(eip_href(it["eip"]), "EIP-" + it["eip"])}'
+                   f'{chip(k, QUEUE_WORD[it["kind"]])}{evidence}</div><div class="tr2">{detail}</div></li>')
+    return "".join(out)
 
 
 QUEUE_STATE = {"run-fail": "fail", "open-delta": "open", "stale-release": "stale-release", "run-missing": "no-run"}
@@ -1183,7 +1193,7 @@ def matrix_html(snap, cells):
             + '</select> <label><input type="checkbox" id="hp" onchange="mf()"> Hide passing rows</label></div>')
     sub = " &middot; ".join(E(x) for x in (config.FORKS[config.FORK]["FORK_LABEL"], (snap.get("meta") or {}).get("name")) if x)
     return (titlebar("EIP status by client", f'<span class="muted">{sub}</span>', "api/eips.json")
-            + f'<div class="facts">{facts}</div><div class="tools">{toggle}{find}{legend_html()}</div>'
+            + f'<div class="facts">{facts}</div>{landing_card(snap)}<div class="tools">{toggle}{find}{legend_html()}</div>'
             + f'<div class="wrap" tabindex="0" aria-label="Status grid, scrolls sideways"><table class="m" id="grid">{head}<tbody>{"".join(rows)}</tbody></table></div>'
             + '<p class="muted" id="mf0" hidden>No rows match. Clear the EIP search or "Hide passing rows".</p>' + "".join(templates))
 
@@ -1621,8 +1631,8 @@ def reproduce_html(client, snap):
         return ""
     group = found["reproduce"]["group"]
     what = f'{"EIP-" + group["eip"] + " " if group.get("eip") else ""}{group["test"]}'
-    return (f'<section id="reproduce"><h2>Reproduce <span class="muted small">{E(sim_label(found["simulator"]))} failures of {E(what)}, '
-            f'in a <a href="https://github.com/ethereum/hive">hive</a> checkout</span></h2><div class="cmd"><code>{E(found["reproduce"]["command"])}</code></div>'
+    return (f'<section id="reproduce"><h3>Reproduce <span class="muted small">{E(sim_label(found["simulator"]))} failures of {E(what)}, '
+            f'in a <a href="https://github.com/ethereum/hive">hive</a> checkout</span></h3><div class="cmd"><code>{E(found["reproduce"]["command"])}</code></div>'
             f'<p class="muted small">{REPRODUCE_NOTE}</p></section>')
 
 
@@ -1635,6 +1645,198 @@ def client_runs(client, snap):
     if rows is None:
         return None
     return {"simulators": config.SIMULATORS, "runs": [run_entry(r, snap["runs"].get(client)) for r in rows]}
+
+
+STAGE_MOVE_DAYS = 28
+
+
+def next_runs(client, snap):
+    found = client_runs(client, snap)
+    if found is not None:
+        return config.SIMULATORS, found["runs"]
+    run = snap["runs"].get(client)
+    if not run:
+        return [config.SIMULATOR], []
+    row = {k: run.get(k) for k in ("release", "start", "end", "ntests", "fails", "file", "url")}
+    return [config.SIMULATOR], [run_entry({**row, "simulator": config.SIMULATOR}, run)]
+
+
+def all_runs(snap):
+    return [e for c in config.CLIENTS for e in next_runs(c, snap)[1]]
+
+
+def run_words(entry, newest, runs, taken):
+    if entry is None:
+        return "no run in hive"
+    if not entry["complete"]:
+        return "no complete run" + (f', {entry["fails"]} failed of {entry["ntests"]} before it stopped' if entry.get("fails") else "")
+    if not runstate.known_result(entry):
+        return "unknown result"
+    words = f'{entry["fails"]} failed of {entry["ntests"]}'
+    if not runstate.on_newest(entry, newest):
+        words = f'on older tests {release_short(entry["release"]) if entry.get("release") else "of an unknown release"}, not {release_short(newest)}: {words}'
+    maximum = runstate.fewer_tests(runs, entry)
+    age = runstate.run_age(entry, taken)
+    return words + (f", ran fewer tests than the {maximum} of another client" if maximum else "") + (f" ({age})" if age else "")
+
+
+def sim_pairs(sims, entries):
+    by = {e["simulator"]: e for e in entries}
+    return [(sim, by.get(sim)) for sim in sims]
+
+
+def run_rows(sims, entries, newest, runs, taken):
+    rows = []
+    for sim, e in sim_pairs(sims, entries):
+        if e is None:
+            rows.append(f'<tr><th class="row">{E(sim_label(sim))}</th><td class="muted">{run_words(e, newest, runs, taken)}</td></tr>')
+            continue
+        rows.append(f'<tr><th class="row">{E(sim_label(sim))}</th><td>{E(run_words(e, newest, runs, taken))}'
+                    f'<small class="muted"> &middot; {E(e.get("release") or "release unknown")} &middot; {E((e.get("start") or "")[:10])} &middot; </small>{a(e["url"], "hive run")}</td></tr>')
+    return "".join(rows)
+
+
+def nothing_to_fix(sims, entries, newest, runs, taken):
+    return sims == config.SIMULATORS and runstate.all_clean(sim_pairs(sims, entries), newest, runs, taken)
+
+
+def group_rows(groups, snap):
+    rows = []
+    for g in groups[:config.MAX_ROWS]:
+        if g["eip"] in snap["eips"]:
+            eip = a_local(eip_href(g["eip"]), "EIP-" + g["eip"])
+        elif g["eip"]:
+            eip = f'EIP-{E(g["eip"])} <small>not tracked here</small>'
+        else:
+            eip = '<small>no EIP in the test path</small>'
+        rows.append(f'<tr><th class="row">{eip}</th><td><code>{E(g["test"])}</code> <span class="num">{g["count"]}</span> failed</td></tr>')
+    return "".join(rows)
+
+
+def groups_html(entries, snap):
+    out = []
+    for e in entries:
+        if not e["fails"]:
+            continue
+        groups = e.get("failure_groups")
+        if groups is None:
+            out.append(f'<p class="muted">{E(sim_label(e["simulator"]))}: the failed tests are listed in the {a(e["url"], "hive run")}.</p>')
+            continue
+        rest = groups[config.MAX_ROWS:]
+        more = (f'<p class="muted">{plural(len(rest), "more group")} with {plural(sum(g["count"] for g in rest), "test")} in the {a(e["url"], "hive run")}.</p>'
+                if rest else "")
+        out.append(f'<h3>{E(sim_label(e["simulator"]))}: failed tests by EIP and test function</h3>'
+                   f'<div class="wrap"><table class="m list">{group_rows(groups, snap)}</table></div>{more}')
+    return "".join(out)
+
+
+def clean_line(sims, entries, newest, runs, taken):
+    if not nothing_to_fix(sims, entries, newest, runs, taken):
+        return ""
+    return f'<p data-mark="clean">Nothing to fix: 0 failed in {E(", ".join(sim_label(s) for s in sims))} on {E(newest)}.</p>'
+
+
+def spec_checks_html(items, snap):
+    seen, rows = set(), []
+    for it in items:
+        if it["kind"] != "open-delta" or (it["eip"], it["commit"]) in seen:
+            continue
+        seen.add((it["eip"], it["commit"]))
+        delta = next(d for d in snap["eips"][it["eip"]]["deltas"] if d["commit"] == it["commit"])
+        rows.append(f'<li>{a_local(eip_href(it["eip"]), "EIP-" + it["eip"])} {E(delta.get("subject") or it["commit"][:8])} '
+                    f'{a(gh(config.EIPS_REPO, "commit", it["commit"]), "diff")}</li>')
+    if not rows:
+        return ""
+    return (f'<h3>Check your implementation against <span class="muted small">spec changes the tests do not cover yet</span></h3>'
+            f'<ul class="prs">{"".join(rows)}</ul>')
+
+
+def next_html(client, snap, items):
+    sims, entries = next_runs(client, snap)
+    newest, runs, taken = snap["newest_release"], all_runs(snap), snap["taken_at"]
+    note = "" if len(sims) > 1 else f'<p class="muted">This snapshot has the {E(config.SIMULATOR)} run only.</p>'
+    return (f'<section id="next"><h2>What to do next</h2><h3>Failed tests <span class="muted small">newest hive run of each simulator</span></h3>'
+            f'<div class="wrap"><table class="m list">{run_rows(sims, entries, newest, runs, taken)}</table></div>{note}'
+            f'{groups_html(entries, snap)}{reproduce_html(client, snap)}{clean_line(sims, entries, newest, runs, taken)}{spec_checks_html(items, snap)}</section>')
+
+
+def stamp(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def eip_link(eip, snap):
+    if eip in snap["eips"]:
+        return a_local(eip_href(eip), "EIP-" + eip)
+    return a(f"{config.GITHUB}/{config.EIPS_REPO}/blob/{config.EIPS_BRANCH}/EIPS/eip-{eip}.md", "EIP-" + eip)
+
+
+def commit_moves(snap):
+    end = stamp(snap["taken_at"])
+    start = end - timedelta(days=STAGE_MOVE_DAYS)
+    subjects = {m["commit"]: m.get("subject") for m in snap["stage_moves"]}
+    lines = []
+    for when, sha, groups in runstate.moves_by_commit(snap["stage_moves"], lambda d: start <= stamp(d) <= end, stamp):
+        changes = "; ".join(f'{", ".join(eip_link(e, snap) for e in sorted(eips, key=int))} {E(move_words(pair))}' for pair, eips in groups)
+        lines.append(f'{when:%Y-%m-%d} {a(gh(config.EIPS_REPO, "commit", sha), subjects[sha] or sha[:8])}: {changes}')
+    return lines
+
+
+def move_words(pair):
+    start, end = pair
+    return f"{start} → {end}" if start and end else f"added as {end}" if end else f"{start}, removed"
+
+
+def stage_commit_moves(snap):
+    taken = stamp(snap["taken_at"])
+    moves = []
+    for eip in sorted(snap["eips"], key=int):
+        c = snap["eips"][eip].get("stage_commit")
+        if c and c.get("date") and (taken - stamp(c["date"])).days < STAGE_MOVE_DAYS:
+            stage = " / ".join(snap["eips"][eip].get("stage") or []) or "not listed"
+            moves.append(f'{eip_link(eip, snap)} now {E(stage)}, {E(c["date"][:10])} {a(c["url"], c.get("subject") or c["commit"][:8])}')
+    return moves
+
+
+def stage_moves(snap):
+    if "stage_moves" not in snap:
+        return stage_commit_moves(snap)
+    if snap["stage_moves"] is None:
+        return ['<span class="muted">could not be read</span>']
+    return commit_moves(snap)
+
+
+def card_row(key, value):
+    return f'<div class="kv"><span class="k">{key}</span><span class="v">{value}</span></div>'
+
+
+def client_card_words(sims, entries, newest, runs, taken):
+    if nothing_to_fix(sims, entries, newest, runs, taken):
+        return f'nothing to fix: 0 failed in {E(", ".join(sim_label(s) for s in sims))}'
+    return " &middot; ".join(f'{E(sim_label(sim))} {E(run_words(e, newest, runs, taken))}' for sim, e in sim_pairs(sims, entries))
+
+
+def landing_card(snap):
+    rows, newest = [], snap.get("newest_release")
+    if newest:
+        date = (snap.get("release_date") or "")[:10]
+        rows.append(kv("newest tests", (a(snap["release_url"], newest) if snap.get("release_url") else E(newest)) + (f' {E(date)}' if date else "")))
+    notes = snap.get("release_notes") or {}
+    if notes.get("devnet"):
+        rows.append(kv("devnet", E(notes["devnet"]) + (f' &middot; {a(notes["devnet_url"], "spec")}' if notes.get("devnet_url") else "")))
+    if notes.get("tracker_url"):
+        rows.append(kv("tracker", a(notes["tracker_url"], "test release tracker")))
+    scheduled = [e for e in sorted(snap["eips"], key=int) if "Scheduled" in (snap["eips"][e].get("stage") or [])]
+    if scheduled:
+        rows.append(kv("Scheduled", " ".join(a_local(eip_href(e), e) for e in scheduled)))
+    moves = stage_moves(snap)
+    if moves:
+        rows.append(kv(f"stage moves, {STAGE_MOVE_DAYS} days", "<br>".join(moves)))
+    runs = all_runs(snap)
+    for client in config.CLIENTS:
+        sims, entries = next_runs(client, snap)
+        if entries:
+            rows.append(card_row(a_local(client_href(client), config.CLIENT_LABEL[client]), client_card_words(sims, entries, newest, runs, snap["taken_at"])))
+    return f'<div class="card" data-mark="fork-card">{"".join(rows)}</div>' if rows else ""
 
 
 def write_json(path, snap, cells, items, spec=None, eels=None, runs=None):
