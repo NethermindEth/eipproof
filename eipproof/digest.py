@@ -3,6 +3,7 @@ import http.client
 import json
 import os
 import re
+import traceback
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -52,22 +53,18 @@ def fetch(src, rel):
 def load(src):
     errors = []
 
-    def read(rel):
+    def read(rel, failures=errors):
         try:
             return fetch(src, rel)
         except (OSError, ValueError, http.client.HTTPException) as e:
-            errors.append(f"{rel} could not be read ({type(e).__name__}: {e})")
+            failures.append(f"{rel} could not be read ({type(e).__name__}: {e})")
             return None
 
-    def read_optional(rel):
-        try:
-            return fetch(src, rel)
-        except (OSError, ValueError, http.client.HTTPException):
-            return None
-
+    optional = []
     api = {"eips": read("eips.json"), "changes": read("changes.json"),
            "clients": {c: read(f"client/{c}.json") for c in config.CLIENTS}, "status": read("status.json"),
-           "releases": read_optional("releases.json")}
+           "releases": read("releases.json", optional)}
+    api["release_error"] = bool(optional)
     api["errors"] = errors
     return api
 
@@ -81,6 +78,47 @@ def age_text(delta):
     return plural(hours // 24, "day") if hours >= 48 else plural(hours, "hour")
 
 
+def require(value, kind, name):
+    if not isinstance(value, kind):
+        raise ValueError(f"invalid {name}")
+
+
+def validate_client(doc):
+    require(doc["cells"], list, "cells")
+    for cell in doc["cells"]:
+        require(cell["links"], dict, "cell links")
+    if doc.get("runs") is not None:
+        require(doc["runs"], list, "runs")
+    for run in doc.get("runs") or []:
+        require(run["simulator"], str, "simulator")
+        require(run["url"], str, "run URL")
+        for field in ("fails", "ntests"):
+            if run.get(field) is not None:
+                require(run[field], int, field)
+        for group in run.get("failure_groups") or []:
+            require(group["test"], str, "failure group test")
+            require(group["count"], int, "failure group count")
+
+
+def validate_eips(doc):
+    if doc["newest_release"]:
+        require(doc["newest_release"], str, "newest release")
+    for row in doc["eips"]:
+        require(row["eip"], str, "EIP number")
+        todo = row.get("eels_todo") or {}
+        if todo.get("kind") == "eels-update":
+            require(todo["behind"], int, "commits behind")
+            for commit in todo.get("changes") or [todo["head"]]:
+                require(commit, str, "spec commit")
+    for move in doc.get("stage_moves") or []:
+        parse_time(move["date"])
+        for field in ("commit", "eip"):
+            require(move[field], str, field)
+        for field in ("from", "to"):
+            if move[field] is not None:
+                require(move[field], str, field)
+
+
 def missing_key(api):
     docs = [("eips.json", api["eips"], REQUIRED["eips"]), ("changes.json", api["changes"], REQUIRED["changes"]),
             ("status.json", api["status"], REQUIRED["status"])]
@@ -92,6 +130,9 @@ def missing_key(api):
             if key not in doc:
                 return f"{rel} lacks {key}"
     try:
+        validate_eips(api["eips"])
+        for doc in api["clients"].values():
+            validate_client(doc)
         state(api)
         source_problems(api)
         parse_time(api["eips"]["snapshot"])
@@ -698,7 +739,7 @@ def recent_spec_commits(api, span, limit):
 
 def missing_facts(api):
     rows = api["eips"]["eips"]
-    missing = ["test releases"] if api_releases(api) is None else []
+    missing = ["test releases"] if api_releases(api) is None and not api.get("release_error") else []
     return missing + (["spec commits"] if not any("spec_commits" in r for r in rows) else [])
 
 
@@ -706,6 +747,8 @@ def recent_lines(api, spec_limit=MAX_SPEC_COMMITS, per_commit=True, release_link
     span = window(api)
     facts = kept(recent_releases(api, span, release_links) + recent_stage_moves(api, span, per_commit)) + loose(recent_spec_commits(api, span, spec_limit), "spec commits")
     missing = missing_facts(api)
+    if api.get("release_error"):
+        facts += kept(["_releases.json could not be read._"])
     notes = kept([f'_Not in the site API: {", ".join(missing)}_'] if missing else [] if facts else ["• no dated changes"])
     return kept([f"*Last {WINDOW_DAYS} days*:"]) + facts + notes
 
@@ -974,6 +1017,23 @@ def digest(api, prev, now, reason=None):
 
 
 def post(api, prev, now, reason=None):
+    try:
+        return compose_post(api, prev, now, reason)
+    except Exception:
+        traceback.print_exc()
+        return failed_post("digest could not be built from the site data")
+
+
+def failed_post(reason):
+    api = {"errors": [reason]}
+    lines = unavailable_lines(api, None)
+    found = blocks(header_text(api, "no current data"), lines)
+    return {"kind": "unavailable", "state": None, "preview": preview(found),
+            "payload": slack_payload(notification(api, "unavailable", None, None), found),
+            "fallback": slack_payload(lines_text(texts_of(lines)))}
+
+
+def compose_post(api, prev, now, reason=None):
     kind, text_lines, block_lines, new_state, header = message(api, prev, now, reason)
     found = blocks(header, block_lines)
     return {"kind": kind, "state": new_state, "preview": preview(found),

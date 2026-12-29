@@ -1144,3 +1144,41 @@ def test_fewer_tests_compares_same_simulator_and_release_only(tmp_path):
     assert digest.fewer_tests(api, run) == 82558
     run["ntests"] = 74303
     assert not digest.fewer_tests(api, run)
+
+
+@pytest.mark.parametrize("break_field", [
+    lambda api: api["clients"]["besu"]["runs"][0].update(url=None),
+    lambda api: api["clients"]["besu"].update(cells=None),
+    lambda api: api["clients"]["besu"]["cells"][0].update(links=None),
+    lambda api: api["eips"]["eips"][0]["eels_todo"].update(behind=None),
+    lambda api: api["eips"]["eips"][0]["eels_todo"].update(changes=None, head=None),
+    lambda api: api["eips"]["stage_moves"][0].update(date=None),
+])
+def test_malformed_nested_fields_prevent_state_write(tmp_path, break_field):
+    api = live(tmp_path)
+    prev = last_week(api)
+    break_field(api)
+    assert "API data is malformed" in digest.unavailable_reason(api, NOW_LIVE)
+    found = digest.post(api, prev, NOW_LIVE)
+    assert found["kind"] == "unavailable" and found["state"] is None
+
+
+def test_cli_composition_exception_logs_trace_and_still_writes_notice(tmp_path, monkeypatch, capsys):
+    def fail(*args):
+        raise RuntimeError("unexpected detail")
+    monkeypatch.setattr(digest, "compose", fail)
+    monkeypatch.setattr(digest, "clock", lambda: NOW_LIVE)
+    state, mode, payload = (tmp_path / name for name in ("state", "mode", "payload"))
+    cli.main(["digest", "--api", str(write_api(tmp_path)), "--state-out", str(state), "--mode-out", str(mode), "--payload-out", str(payload)])
+    captured = capsys.readouterr()
+    assert "Traceback" in captured.err and "RuntimeError: unexpected detail" in captured.err
+    assert "unexpected detail" not in payload.read_text() and "digest could not be built from the site data" in captured.out
+    assert not state.exists() and mode.read_text() == "unavailable\n"
+
+
+def test_unreadable_releases_are_distinct_from_an_older_schema(tmp_path):
+    path = write_api(tmp_path)
+    (tmp_path / "live-api" / "releases.json").write_text("{")
+    found = digest.post(digest.load(str(path)), None, NOW_LIVE)
+    assert found["kind"] == "normal" and "releases.json could not be read" in found["preview"]
+    assert "Not in the site API" not in found["preview"]
