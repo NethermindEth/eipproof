@@ -399,9 +399,14 @@ def recent_section(text):
     at = next((i for i, line in enumerate(lines) if RECENT_HEAD.match(line)), None)
     if at is None:
         return None, []
-    rest = lines[at + 1:]
-    end = next((i for i, line in enumerate(rest) if not line.startswith("• ")), len(rest))
-    return lines[at], rest[:end]
+    recent = []
+    for line in lines[at + 1:]:
+        if line.startswith("_") and line.endswith("_"):
+            continue
+        if not line.startswith("• "):
+            break
+        recent.append(line)
+    return lines[at], recent
 
 
 @functools.lru_cache(maxsize=1)

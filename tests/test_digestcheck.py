@@ -305,3 +305,11 @@ def test_link_checks_back_off_only_for_transient_failures(monkeypatch):
         report = digestcheck.Report()
         digestcheck.check_links("<https://example.org|site>", report)
         assert delays == waits and report.result() == result
+
+
+def test_recent_section_keeps_spec_commits_after_stage_warning():
+    head = "*Last 28 days*:"
+    spec = "• 2026-12-28 EIP-7851 spec: <https://github.com/ethereum/EIPs/commit/abc123|Update EIP-7851>"
+    more = "• <https://example.org|4 more spec commits>"
+    text = "\n".join([head, digest.NO_MOVES, spec, more, "*Failed tests*", "• other"])
+    assert digestcheck.recent_section(text) == (head, [spec, more])
